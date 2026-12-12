@@ -8,6 +8,7 @@ import android.os.Build
 import be.mygod.vpnhotspot.App.Companion.app
 import be.mygod.vpnhotspot.net.TetherStates
 import be.mygod.vpnhotspot.net.wifi.SoftApConfigurationCompat
+import be.mygod.vpnhotspot.net.wifi.WifiCountryCodeManager
 import be.mygod.vpnhotspot.net.wifi.WifiApManager
 import be.mygod.vpnhotspot.net.wifi.WifiApManager.LocalOnlyHotspotEvent
 import be.mygod.vpnhotspot.net.wifi.WifiApManager.wifiApState
@@ -262,6 +263,7 @@ class LocalOnlyHotspotService : NetlinkNeighbourMonitoringService() {
         return START_STICKY
     }
     private suspend fun doStart(generation: Int, requestJob: Job) {
+        WifiCountryCodeManager.applyBeforeStart()
         if (!receiverRegistered) {
             receiverRegistered = true
             registerReceiver(receiver, IntentFilter(WifiApManager.WIFI_AP_STATE_CHANGED_ACTION))?.let(this::updateState)
@@ -348,6 +350,7 @@ class LocalOnlyHotspotService : NetlinkNeighbourMonitoringService() {
                 if (!exit && generation != lifecycleGeneration.get()) return@withLock
                 unregisterStateReceiver()
                 ServiceNotification.stopForeground(this@LocalOnlyHotspotService)
+                WifiCountryCodeManager.revertAfterStop()
                 stopSelf()
             }
             if (exit) cancel()

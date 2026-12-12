@@ -204,6 +204,9 @@ fun ApConfigurationScreen(
                     onSelect = { state.primaryChannel = it },
                 )
             }
+            if (!state.p2pMode) row(R.string.wifi_country_code_title) {
+                CountryCodeApRow()
+            }
             if (!state.p2pMode && Build.VERSION.SDK_INT >= 31) row(
                 R.string.wifi_hotspot_concurrent_ap_channel_band_title,
             ) {

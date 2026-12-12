@@ -382,6 +382,10 @@
     <string name="wifi_hotspot_timeout_default">Default (%s)</string>
     <string name="wifi_hotspot_timeout_milliseconds">ms</string>
     <!-- Android translation-index match: packages/apps/Car/Settings/res/values/strings.xml:325 -->
+    <string name="wifi_country_code_title">Country Code</string>
+    <string name="wifi_country_code_system_default">System default</string>
+    <string name="wifi_country_code_search_hint">Search country or code…</string>
+    <string name="wifi_country_code_help">Temporarily force the Wi-Fi regulatory domain while the hotspot is active. Resets to system default when turned off.</string>
     <string name="wifi_hotspot_ap_band_title">AP Band</string>
     <string name="wifi_hotspot_ap_channel_band_title">AP channel/band</string>
     <string name="wifi_hotspot_ap_channel_band_help">Unsupported band/channel can fail when the hotspot starts.</string>
