@@ -350,7 +350,6 @@ class LocalOnlyHotspotService : NetlinkNeighbourMonitoringService() {
                 if (!exit && generation != lifecycleGeneration.get()) return@withLock
                 unregisterStateReceiver()
                 ServiceNotification.stopForeground(this@LocalOnlyHotspotService)
-                WifiCountryCodeManager.revertAfterStop()
                 stopSelf()
             }
             if (exit) cancel()

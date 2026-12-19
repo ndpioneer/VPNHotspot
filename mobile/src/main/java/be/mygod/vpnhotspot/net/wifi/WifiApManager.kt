@@ -187,6 +187,14 @@ object WifiApManager {
      */
     const val WIFI_AP_STATE_FAILED = 14
 
+    private val getWifiApState by lazy { WifiManager::class.java.getDeclaredMethod("getWifiApState") }
+    val wifiApState get() = try {
+        getWifiApState(Services.wifi) as Int
+    } catch (_: Exception) {
+        WIFI_AP_STATE_DISABLED
+    }
+    val isWifiApEnabled get() = wifiApState == WIFI_AP_STATE_ENABLED
+
     private val getWifiApConfiguration by lazy { WifiManager::class.java.getDeclaredMethod("getWifiApConfiguration") }
     @Suppress("DEPRECATION")
     private val setWifiApConfiguration by lazy {

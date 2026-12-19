@@ -91,6 +91,7 @@ import be.mygod.vpnhotspot.net.wifi.VendorData
 import be.mygod.vpnhotspot.ui.theme.VpnHotspotPreviewSurface
 import be.mygod.vpnhotspot.util.Services
 import be.mygod.vpnhotspot.util.readableMessage
+import be.mygod.vpnhotspot.ui.profile.ProfilePreferenceRow
 import be.mygod.vpnhotspot.widget.SmartSnackbar
 import be.mygod.vpnhotspot.net.Routing
 import kotlinx.coroutines.CancellationException
@@ -283,6 +284,9 @@ fun TetheringScreen(
     ) {
         SettingsList {
             preferenceGroup(key = "active_tethering") {
+                row(R.string.profiles_title) {
+                    ProfilePreferenceRow(snackbarHostState)
+                }
                 if (showRepeater) {
                     val active = repeaterActive == true
                     val toggleRepeater: () -> Unit = {

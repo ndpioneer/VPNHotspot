@@ -382,6 +382,14 @@
     <string name="wifi_hotspot_timeout_default">Default (%s)</string>
     <string name="wifi_hotspot_timeout_milliseconds">ms</string>
     <!-- Android translation-index match: packages/apps/Car/Settings/res/values/strings.xml:325 -->
+    <string name="profiles_title">Profiles</string>
+    <string name="profiles_custom">Custom</string>
+    <string name="profiles_active">Active</string>
+    <string name="profiles_save_current">Save current as profile…</string>
+    <string name="profiles_profile_name">Profile name</string>
+    <string name="profiles_empty">No saved profiles</string>
+    <string name="profiles_delete_confirm">Delete profile "%s"?</string>
+    <string name="profiles_applied">Applied profile "%s"</string>
     <string name="wifi_country_code_title">Country Code</string>
     <string name="wifi_country_code_system_default">System default</string>
     <string name="wifi_country_code_search_hint">Search country or code…</string>

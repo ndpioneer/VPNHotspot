@@ -71,6 +71,11 @@ object WifiCountryCodeManager {
 
     suspend fun revertAfterStop() {
         if (!isOverridden) return
+        // Do not revert if Wi-Fi hotspot is still active!
+        if (WifiApManager.isWifiApEnabled) {
+            Timber.i("Skipping country code revert because Wi-Fi AP is still active")
+            return
+        }
         try {
             RootManager.use { it.execute(ForceWifiCountryCode(null)) }
             isOverridden = false
