@@ -133,6 +133,9 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
     val autoStart by if (inspectionMode) {
         remember { mutableStateOf(false) }
     } else rememberPreferenceBoolean(BootReceiver.KEY, false)
+    val autoRouteTethered by if (inspectionMode) {
+        remember { mutableStateOf(true) }
+    } else rememberPreferenceBoolean("service.autoRouteTethered", true)
     val useSystemTempHotspot by if (inspectionMode) {
         remember { mutableStateOf(false) }
     } else rememberPreferenceBoolean(LocalOnlyHotspotService.KEY_USE_SYSTEM, false)
@@ -370,6 +373,19 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                         if (!inspectionMode) {
                             app.pref.edit { putBoolean(BootReceiver.KEY, enabled) }
                             scope.launch { BootReceiver.onUserSettingUpdated(enabled) }
+                        }
+                    },
+                )
+            }
+            row(R.string.settings_service_auto_route_tethered) {
+                SwitchPreferenceRow(
+                    icon = R.drawable.ic_hub,
+                    title = R.string.settings_service_auto_route_tethered,
+                    summary = stringResource(R.string.settings_service_auto_route_tethered_summary),
+                    checked = autoRouteTethered,
+                    onCheckedChange = { enabled ->
+                        if (!inspectionMode) {
+                            app.pref.edit { putBoolean("service.autoRouteTethered", enabled) }
                         }
                     },
                 )

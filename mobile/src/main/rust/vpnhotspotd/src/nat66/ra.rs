@@ -359,7 +359,7 @@ pub(crate) async fn withdraw_prefixes_once(
     prefixes: &[Ipv6Inet],
     keep_router: bool,
 ) {
-    if config.ipv6_nat.is_none() {
+    if config.ipv6_nat.is_none() && config.routed_ipv6_prefix.is_none() {
         return;
     }
     let router = match link_local_router(netlink, &config.downstream).await {
@@ -392,7 +392,7 @@ async fn withdraw_prefixes_once_with_router(
     router: Router,
     mtu: u32,
 ) {
-    if config.ipv6_nat.is_none() {
+    if config.ipv6_nat.is_none() && config.routed_ipv6_prefix.is_none() {
         return;
     }
     let fd = match create_send_socket(&config.downstream, config.reply_mark, router) {

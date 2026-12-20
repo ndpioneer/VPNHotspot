@@ -282,6 +282,8 @@
     <string name="settings_service_ipv6_mode_system_summary">Leave IPv6 handling to the platform routing setup.</string>
     <string name="settings_service_ipv6_mode_block_summary">Prevent IPv6 leaks on downstream interfaces.</string>
     <string name="settings_service_ipv6_mode_nat_summary">Assign a deterministic app-owned ULA &lt;tt&gt;/64&lt;/tt&gt; and proxy downstream IPv6 &lt;tt&gt;TCP&lt;/tt&gt;/&lt;tt&gt;UDP&lt;/tt&gt; plus best-effort &lt;tt&gt;ICMPv6&lt;/tt&gt; through the root daemon. This is userspace work, not full packet NAT, and it does not forward arbitrary IPv6 next-header protocols.</string>
+    <string name="settings_service_auto_route_tethered">Auto-route tethered interfaces</string>
+    <string name="settings_service_auto_route_tethered_summary">Automatically route any tethered interface (Wi-Fi, USB, or Ethernet) through VPN when activated</string>
     <string name="settings_service_auto_start">Auto start services</string>
     <string name="settings_service_auto_start_summary">Restore services if they were running before device reboot or app
         update</string>

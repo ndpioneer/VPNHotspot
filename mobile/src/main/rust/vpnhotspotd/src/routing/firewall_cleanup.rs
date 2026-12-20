@@ -79,6 +79,7 @@ COMMIT
     {
         report::io("routing.clean_firewall.iptables_restore", e);
     }
+    super::system_ra_drop_rule().delete_repeated().await;
     for rule in Runtime::ipv6_block_jump_rules()
         .into_iter()
         .chain(Ipv6NatFirewall::filter_jump_rules())

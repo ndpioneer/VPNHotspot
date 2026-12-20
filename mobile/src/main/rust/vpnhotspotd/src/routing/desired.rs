@@ -224,6 +224,15 @@ impl Runtime {
                 );
             }
         }
+        let is_system_ipv6 = !config.ipv6_block
+            && config.ipv6_nat.is_none()
+            && config.routed_ipv6_prefix.is_none();
+        if !is_system_ipv6 {
+            push_unique(
+                &mut mutations,
+                RoutingMutation::Iptables(super::system_ra_drop_rule()),
+            );
+        }
         if config.ipv6_block {
             push_unique(
                 &mut mutations,
@@ -414,30 +423,7 @@ impl Runtime {
                     ],
                 )),
             );
-            // Block Android system RouterAdvertisementDaemon from broadcasting carrier RAs on downstream
-            push_unique(
-                &mut mutations,
-                RoutingMutation::Iptables(IptablesRule::new(
-                    IptablesTarget::Ipv6,
-                    "filter",
-                    "OUTPUT",
-                    vec![
-                        "-o".into(),
-                        config.downstream.clone(),
-                        "-p".into(),
-                        "icmpv6".into(),
-                        "--icmpv6-type".into(),
-                        "router-advertisement".into(),
-                        "-m".into(),
-                        "mark".into(),
-                        "!".into(),
-                        "--mark".into(),
-                        "0x00030063/0x0003ffff".into(),
-                        "-j".into(),
-                        "DROP".into(),
-                    ],
-                )),
-            );
+
             push_unique(
                 &mut mutations,
                 RoutingMutation::EnsureIptablesChain {

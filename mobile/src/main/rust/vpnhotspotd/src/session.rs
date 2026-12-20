@@ -6,7 +6,7 @@ use rtnetlink::MulticastGroup;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::{dns, downstream, nat66, netlink, routing};
+use crate::{dns, downstream, nat66, netlink, report, routing};
 use vpnhotspotd::shared::downstream::DownstreamIpv4;
 use vpnhotspotd::shared::model::{
     has_client_scoped_ipv6_nat_demand, should_disable_uncommitted_ipv6_nat, Ipv6NatPorts,
@@ -33,6 +33,14 @@ impl Session {
         cancel: &CancellationToken,
     ) -> io::Result<Self> {
         let stop = CancellationToken::new();
+        let is_system_ipv6 = !config.ipv6_block
+            && config.ipv6_nat.is_none()
+            && config.routed_ipv6_prefix.is_none();
+        if !is_system_ipv6 {
+            if let Err(e) = routing::block_system_router_advertisements().await {
+                report::io("session.block_system_ra", e);
+            }
+        }
         let mut routing_netlink = netlink::RequestConnection::new()
             .with_report_context("session.downstream_ipv4.netlink")?;
         let downstream_ipv4 = if config.disable_ipv4 {

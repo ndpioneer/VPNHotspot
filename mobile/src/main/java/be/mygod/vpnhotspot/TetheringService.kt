@@ -101,10 +101,16 @@ class TetheringService : NetlinkNeighbourMonitoringService() {
         TetherStates.flow.map { it.tethered }.distinctUntilChanged().collect { tetheredInterfaces ->
             downstreamsMutex.withLock {
                 tetheredIfaces = tetheredInterfaces
+                val autoRoute = App.app.pref.getBoolean("service.autoRouteTethered", true)
                 val toRemove = downstreams.toMutableScatterMap()
                 tetheredInterfaces.forEach { iface ->
-                    val downstream = toRemove.remove(iface)
-                    if (downstream != null && downstream.monitor && !downstream.start()) dismissIfApplicable()
+                    var downstream = toRemove.remove(iface)
+                    if (downstream == null && autoRoute) {
+                        downstream = Downstream(this@TetheringService, iface).also {
+                            downstreams[iface] = it
+                        }
+                    }
+                    if (downstream != null && (downstream.monitor || autoRoute) && !downstream.start()) dismissIfApplicable()
                 }
                 toRemove.forEach { iface, downstream ->
                     if (!downstream.monitor) check(downstreams.remove(iface, downstream))

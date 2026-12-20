@@ -153,17 +153,6 @@ fun TetheringScreen(
     val routingVersion by Routing.routingVersion.collectAsStateWithLifecycle()
     LaunchedEffect(isAnyTethered, routingVersion) {
         onRefresh()
-        kotlinx.coroutines.delay(400) // Catches routed IPv6 prefix clearing DAD
-        onRefresh()
-        kotlinx.coroutines.delay(1000) // Catches carrier address purge deletion
-        onRefresh()
-        if (isAnyTethered) {
-            // Keep interface card in sync with real-time kernel address state while screen is visible
-            while (true) {
-                kotlinx.coroutines.delay(3000)
-                onRefresh()
-            }
-        }
     }
     var wpsDialog by rememberSaveable { mutableStateOf(false) }
     var wpsPin by rememberTextFieldValueAtEnd("", wpsDialog)

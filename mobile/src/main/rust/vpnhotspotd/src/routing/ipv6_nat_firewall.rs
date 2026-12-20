@@ -1,8 +1,7 @@
 use crate::firewall::IptablesTarget;
 use vpnhotspotd::shared::icmp_nat::icmp_echo_rule_args;
 use vpnhotspotd::shared::model::{
-    Ipv6NatConfig, Ipv6NatPorts, SessionConfig, DAEMON_ICMP_NFQUEUE_NUM, DAEMON_REPLY_MARK,
-    DAEMON_REPLY_MARK_MASK,
+    Ipv6NatConfig, Ipv6NatPorts, SessionConfig, DAEMON_ICMP_NFQUEUE_NUM,
 };
 
 use super::iptables::{IptablesChain, IptablesRule};
@@ -118,40 +117,7 @@ impl Ipv6NatFirewall {
                     "REJECT".into(),
                 ],
             ),
-            IptablesRule::new(
-                IptablesTarget::Ipv6,
-                "filter",
-                "vpnhotspot_v6_output",
-                vec![
-                    "-o".into(),
-                    config.downstream.clone(),
-                    "-p".into(),
-                    "icmpv6".into(),
-                    "--icmpv6-type".into(),
-                    "134".into(),
-                    "-j".into(),
-                    "REJECT".into(),
-                ],
-            ),
-            IptablesRule::new(
-                IptablesTarget::Ipv6,
-                "filter",
-                "vpnhotspot_v6_output",
-                vec![
-                    "-o".into(),
-                    config.downstream.clone(),
-                    "-p".into(),
-                    "icmpv6".into(),
-                    "--icmpv6-type".into(),
-                    "134".into(),
-                    "-m".into(),
-                    "mark".into(),
-                    "--mark".into(),
-                    format!("0x{DAEMON_REPLY_MARK:08x}/0x{DAEMON_REPLY_MARK_MASK:08x}"),
-                    "-j".into(),
-                    "ACCEPT".into(),
-                ],
-            ),
+
         ]);
         rules
     }

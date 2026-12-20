@@ -241,6 +241,33 @@ impl Runtime {
     }
 }
 
+
+fn system_ra_drop_rule() -> IptablesRule {
+    IptablesRule::new(
+        IptablesTarget::Ipv6,
+        "filter",
+        "OUTPUT",
+        vec![
+            "-p".into(),
+            "icmpv6".into(),
+            "--icmpv6-type".into(),
+            "router-advertisement".into(),
+            "-m".into(),
+            "mark".into(),
+            "!".into(),
+            "--mark".into(),
+            "0x00030063/0x0003ffff".into(),
+            "-j".into(),
+            "DROP".into(),
+        ],
+    )
+}
+
+pub(crate) async fn block_system_router_advertisements() -> io::Result<()> {
+    let rule = system_ra_drop_rule();
+    apply_iptables_batch(rule.target, rule.table, std::slice::from_ref(&rule)).await
+}
+
 pub(crate) async fn ensure_ipv6_nat_firewall_base() -> io::Result<()> {
     for chain in Ipv6NatFirewall::NAT_MANGLE_CHAINS {
         ensure_iptables_chain_result(chain.target, chain.table, chain.chain).await?;

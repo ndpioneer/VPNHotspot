@@ -2,7 +2,7 @@ use std::io;
 use std::net::IpAddr;
 
 use rtnetlink::packet_route::{
-    address::{AddressAttribute, AddressMessage},
+    address::{AddressAttribute, AddressFlags, AddressHeaderFlags, AddressMessage},
     route::{
         RouteAttribute, RouteHeader, RouteMessage, RouteProtocol, RouteScope,
         RouteType as NetlinkRouteType,
@@ -277,6 +277,10 @@ fn address_message(index: u32, address: IpAddr, prefix_len: u8) -> AddressMessag
     message.header.family = address_family(&address);
     message.header.prefix_len = prefix_len;
     message.header.index = index;
+    if address.is_ipv6() {
+        message.header.flags = AddressHeaderFlags::Nodad;
+        message.attributes.push(AddressAttribute::Flags(AddressFlags::Nodad));
+    }
     message.attributes.push(AddressAttribute::Local(address));
     message.attributes.push(AddressAttribute::Address(address));
     message

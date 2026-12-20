@@ -1,8 +1,8 @@
 package be.mygod.vpnhotspot.ui.profile
 
 import android.net.wifi.SoftApConfiguration
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,15 +11,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +52,7 @@ import be.mygod.vpnhotspot.profile.ProfileSnapshot
 import be.mygod.vpnhotspot.ui.PreferenceRow
 import be.mygod.vpnhotspot.ui.VpnHotspotModalBottomSheet
 import be.mygod.vpnhotspot.ui.modalBottomSheetListContentPadding
+import be.mygod.vpnhotspot.ui.nonInteractiveVerticalScrollbar
 import be.mygod.vpnhotspot.ui.showLongSnackbar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -71,7 +78,7 @@ fun ProfilePreferenceRow(
 
     PreferenceRow(
         modifier = modifier,
-        icon = R.drawable.ic_bookmarks,
+        icon = R.drawable.ic_style,
         title = stringResource(R.string.profiles_title),
         summary = summary,
         onClick = { showSheet = true },
@@ -88,6 +95,7 @@ fun ProfilePreferenceRow(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 fun ProfileSelectorSheet(
     parentScope: CoroutineScope,
     activeProfile: HotspotProfile?,
@@ -97,6 +105,7 @@ fun ProfileSelectorSheet(
     val profiles by ProfileManager.profiles.collectAsStateWithLifecycle()
     var showSaveDialog by rememberSaveable { mutableStateOf(false) }
     var profileToDelete by remember { mutableStateOf<HotspotProfile?>(null) }
+    val listState = rememberLazyListState()
 
     VpnHotspotModalBottomSheet(onDismissRequest = onDismiss) {
         Row(
@@ -122,22 +131,50 @@ fun ProfileSelectorSheet(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
             contentPadding = modalBottomSheetListContentPadding(),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             if (profiles.isEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.profiles_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    )
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_style),
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.profiles_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             } else {
-                items(profiles, key = { it.id }) { profile ->
+                itemsIndexed(profiles, key = { _, profile -> profile.id }) { index, profile ->
                     val isActive = activeProfile?.id == profile.id
                     ProfileItemRow(
+                        index = index,
+                        count = profiles.size,
                         profile = profile,
                         isActive = isActive,
                         onSelect = {
@@ -193,7 +230,10 @@ fun ProfileSelectorSheet(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ProfileItemRow(
+    index: Int,
+    count: Int,
     profile: HotspotProfile,
     isActive: Boolean,
     onSelect: () -> Unit,
@@ -202,47 +242,59 @@ private fun ProfileItemRow(
     val snap = profile.snapshot
     val summaryDetails = remember(snap) { formatProfileSummary(snap) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .padding(vertical = 10.dp),
+    SegmentedListItem(
+        selected = isActive,
+        onClick = onSelect,
+        shapes = ListItemDefaults.segmentedShapes(index, count),
+        modifier = Modifier.fillMaxWidth(),
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+        ),
+        leadingContent = {
+            RadioButton(
+                selected = isActive,
+                onClick = null,
+            )
+        },
+        supportingContent = if (summaryDetails.isNotEmpty()) {
+            {
+                Text(
+                    text = summaryDetails,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else null,
+        trailingContent = {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delete),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(
-            selected = isActive,
-            onClick = onSelect,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = profile.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                )
-                if (isActive) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "• ${stringResource(R.string.profiles_active)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = summaryDetails,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = profile.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
             )
-        }
-        IconButton(onClick = onDelete) {
-            Icon(
-                painter = painterResource(R.drawable.ic_delete),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp),
-            )
+            if (isActive) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "• ${stringResource(R.string.profiles_active)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
