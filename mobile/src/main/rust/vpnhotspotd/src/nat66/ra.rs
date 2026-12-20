@@ -78,7 +78,7 @@ pub(crate) fn spawn_loop(
                 }
                 current.clone()
             };
-            if current.clients.is_empty() && current.routed_ipv6_prefix.is_none() {
+            if current.clients.is_empty() && current.routed_ipv6_prefix.is_none() && current.ipv6_nat.is_none() {
                 if advertising_current_prefix {
                     let mut withdrew_current_prefix = false;
                     if let Some(ipv6_nat) = current.ipv6_nat.as_ref() {

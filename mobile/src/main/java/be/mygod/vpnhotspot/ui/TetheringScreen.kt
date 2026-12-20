@@ -153,6 +153,12 @@ fun TetheringScreen(
     val routingVersion by Routing.routingVersion.collectAsStateWithLifecycle()
     LaunchedEffect(isAnyTethered, routingVersion) {
         onRefresh()
+        if (isAnyTethered) {
+            kotlinx.coroutines.delay(400)
+            onRefresh()
+            kotlinx.coroutines.delay(1200)
+            onRefresh()
+        }
     }
     var wpsDialog by rememberSaveable { mutableStateOf(false) }
     var wpsPin by rememberTextFieldValueAtEnd("", wpsDialog)
@@ -595,25 +601,40 @@ private fun TetheringTypeRow(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var isTransitioning by remember(checked) { mutableStateOf(false) }
+
     val toggle: () -> Unit = toggle@{
+        if (isTransitioning) return@toggle
         if (!Settings.System.canWrite(context)) try {
             context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()))
             return@toggle
         } catch (e: RuntimeException) {
             app.logEvent("manage_write_settings") { param("message", e.toString()) }
         }
+        isTransitioning = true
         scope.launch {
-            runTethering(context, snackbarHostState, TetherType.fromTetheringType(tetheringType)) {
-                if (checked) TetheringManagerCompat.stopTethering(tetheringType)
-                else TetheringManagerCompat.startTethering(tetheringType, true)
+            try {
+                runTethering(context, snackbarHostState, TetherType.fromTetheringType(tetheringType)) {
+                    if (checked) TetheringManagerCompat.stopTethering(tetheringType)
+                    else TetheringManagerCompat.startTethering(tetheringType, true)
+                }
+            } finally {
+                // Keep transition lock briefly to allow framework state to propagate
+                kotlinx.coroutines.delay(1000)
+                isTransitioning = false
             }
         }
     }
+    val effectiveSummary = if (isTransitioning) {
+        AnnotatedString(if (checked) "Turning off…" else "Turning on…")
+    } else summary
+
     TetheringRow(
         icon = icon,
         title = stringResource(title),
-        summary = summary,
+        summary = effectiveSummary,
         checked = checked,
+        switchEnabled = !isTransitioning,
         onClick = onConfigure ?: toggle,
         onCheckedChange = if (onConfigure == null) null else toggle,
     )

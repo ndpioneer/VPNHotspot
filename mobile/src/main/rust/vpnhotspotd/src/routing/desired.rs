@@ -264,12 +264,7 @@ impl Runtime {
                 .await,
             );
         }
-        let ipv6_nat = config
-            .ipv6_nat
-            .as_ref()
-            .zip(self.ports.ipv6_nat.as_ref())
-            .zip(self.ipv6_nat_intercept_mode);
-        if let Some(((ipv6_nat, ports), intercept_mode)) = ipv6_nat {
+        if let Some(ipv6_nat) = config.ipv6_nat.as_ref() {
             push_unique(
                 &mut mutations,
                 RoutingMutation::Ip(IpCommand::Route(IpRouteCommand {
@@ -301,6 +296,13 @@ impl Runtime {
                     table: DAEMON_TABLE,
                 })),
             );
+        }
+        let ipv6_nat = config
+            .ipv6_nat
+            .as_ref()
+            .zip(self.ports.ipv6_nat.as_ref())
+            .zip(self.ipv6_nat_intercept_mode);
+        if let Some(((ipv6_nat, ports), intercept_mode)) = ipv6_nat {
             match intercept_mode {
                 Ipv6NatInterceptMode::ProtocolRules => {
                     for (enabled, protocol) in [
