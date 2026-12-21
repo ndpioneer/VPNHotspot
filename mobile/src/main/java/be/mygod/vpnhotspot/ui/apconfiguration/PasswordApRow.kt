@@ -1,6 +1,10 @@
 package be.mygod.vpnhotspot.ui.apconfiguration
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.InputTransformation
@@ -86,19 +90,34 @@ fun PasswordApRow(state: ApConfigurationState) {
                         }
                     } else null,
                     trailingIcon = {
-                        val tooltip = stringResource(
-                            if (visible) R.string.wifi_password_hide else R.string.wifi_password_show,
-                        )
-                        TooltipIconButton(
-                            tooltip = tooltip,
-                            onClick = { visible = !visible },
-                        ) {
-                            Icon(
-                                painter = painterResource(if (visible) {
-                                    R.drawable.ic_visibility_off
-                                } else R.drawable.ic_visibility),
-                                contentDescription = tooltip,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val clipboard = LocalClipboardManager.current
+                            val copyTooltip = stringResource(android.R.string.copy)
+                            TooltipIconButton(
+                                tooltip = copyTooltip,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(password))
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_content_copy),
+                                    contentDescription = copyTooltip,
+                                )
+                            }
+                            val tooltip = stringResource(
+                                if (visible) R.string.wifi_password_hide else R.string.wifi_password_show,
                             )
+                            TooltipIconButton(
+                                tooltip = tooltip,
+                                onClick = { visible = !visible },
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (visible) {
+                                        R.drawable.ic_visibility_off
+                                    } else R.drawable.ic_visibility),
+                                    contentDescription = tooltip,
+                                )
+                            }
                         }
                     },
                     textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),

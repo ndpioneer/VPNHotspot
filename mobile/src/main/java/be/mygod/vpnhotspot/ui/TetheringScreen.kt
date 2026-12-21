@@ -1,4 +1,5 @@
 package be.mygod.vpnhotspot.ui
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
@@ -135,6 +136,8 @@ fun TetheringScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val inspectionMode = LocalInspectionMode.current
+    val isProfileSwitching by be.mygod.vpnhotspot.profile.ProfileManager.isTransitioning.collectAsStateWithLifecycle()
+    val autoRouteTethered by if (inspectionMode) remember { androidx.compose.runtime.mutableStateOf(true) } else rememberPreferenceBoolean("service.autoRouteTethered", true)
     val linkStyles = rememberNetworkAddressLinkStyles()
     val staticIpActive by StaticIpSetter.active.collectAsStateWithLifecycle()
     val staticIpAddresses by StaticIpSetter.addresses.collectAsStateWithLifecycle()
@@ -182,6 +185,7 @@ fun TetheringScreen(
     val monitored = tetheringServiceState.monitoredIfaces
     val managed = tetheringServiceState.managedIfaces
     val inactive = tetheringServiceState.inactiveIfaces
+    var activatingType by remember { mutableStateOf<TetherType?>(null) }
     val tetheredTypes = remember(tetherStates, tetherTypeVersion) {
         tetherStates.tethered.map { TetherType.ofInterface(it) }.toSet()
     }
@@ -266,6 +270,9 @@ fun TetheringScreen(
             bluetoothTethering != null)
     val bluetoothActive = remember(showBluetooth, bluetoothTethering, bluetoothVersion, tetherStates.tethered) {
         if (showBluetooth) bluetoothTethering?.active else null
+    }
+    LaunchedEffect(tetheredTypes, bluetoothActive) {
+        activatingType = null
     }
 
     PullToRefreshBox(
@@ -353,6 +360,8 @@ fun TetheringScreen(
                     val vpnTethering = active && !ifaceInactive
                     PreferenceGroup {
                         row("vpn_tethering") {
+                            val ifaceRowEnabled = !ifaceInactive && !isProfileSwitching
+                            val ifaceSwitchEnabled = !ifaceInactive && !autoRouteTethered && !isProfileSwitching
                             TetheringRow(
                                 icon = TetherType.ofInterface(iface).icon,
                                 title = iface,
@@ -362,8 +371,14 @@ fun TetheringScreen(
                                     macOnly = ifaceInactive,
                                 ),
                                 checked = vpnTethering,
-                                enabled = !ifaceInactive,
+                                enabled = ifaceRowEnabled,
+                                switchEnabled = ifaceSwitchEnabled,
                                 onClick = {
+                                    if (isProfileSwitching) return@TetheringRow
+                                    if (autoRouteTethered) {
+                                        Toast.makeText(context, R.string.tethering_auto_route_managed, Toast.LENGTH_SHORT).show()
+                                        return@TetheringRow
+                                    }
                                     if (active) {
                                         context.startService(Intent(context, TetheringService::class.java)
                                             .putExtra(TetheringService.EXTRA_REMOVE_INTERFACE, iface))
@@ -382,7 +397,7 @@ fun TetheringScreen(
                                 },
                             )
                         }
-                        if (vpnTethering || watch) row("watch_reconnect") {
+                        if (!autoRouteTethered && (vpnTethering || watch)) row("watch_reconnect") {
                             PreferenceSwitchRow(
                                 title = stringResource(R.string.tethering_watch_reconnect),
                                 checked = watch,
@@ -407,6 +422,9 @@ fun TetheringScreen(
                     }
                 }
             }
+                        val isRoutedIpv6 = RoutingManager.ipv6Mode == be.mygod.vpnhotspot.net.Routing.Ipv6Mode.Routed
+            val hasActiveTether = tetheredTypes.isNotEmpty() || activatingType != null || isProfileSwitching
+
             preferenceGroup(key = "manage_tethering") {
                 row(R.string.tethering_manage) {
                     PreferenceRow(
@@ -419,31 +437,42 @@ fun TetheringScreen(
                         onClick = { ManageBar.start(context::startActivity) },
                     )
                 }
+                val wifiChecked = tetheredTypes.contains(TetherType.WIFI)
+                val wifiEnabled = !isProfileSwitching && (!isRoutedIpv6 || !hasActiveTether || wifiChecked || activatingType == TetherType.WIFI)
                 row(R.string.tethering_manage_wifi) {
                     TetheringTypeRow(
                         icon = R.drawable.ic_network_wifi,
                         title = R.string.tethering_manage_wifi,
-                        checked = tetheredTypes.contains(TetherType.WIFI),
+                        checked = wifiChecked,
                         summary = wifiSummary,
                         tetheringType = TetheringManager.TETHERING_WIFI,
                         snackbarHostState = snackbarHostState,
+                        enabled = wifiEnabled,
+                        onActivating = { activatingType = TetherType.WIFI },
                         onConfigure = onConfigureAp,
                     )
                 }
+                val usbChecked = tetheredTypes.contains(TetherType.USB) || tetheredTypes.contains(TetherType.NCM)
+                val usbEnabled = !isProfileSwitching && (!isRoutedIpv6 || !hasActiveTether || usbChecked || activatingType == TetherType.USB)
                 row(R.string.tethering_manage_usb) {
                     TetheringTypeRow(
                         icon = R.drawable.ic_usb,
                         title = R.string.tethering_manage_usb,
-                        checked = tetheredTypes.contains(TetherType.USB) || tetheredTypes.contains(TetherType.NCM),
+                        checked = usbChecked,
                         summary = tetherError(context, tetherStates, TetherType.USB),
                         tetheringType = TetheringManagerCompat.TETHERING_USB,
                         snackbarHostState = snackbarHostState,
+                        enabled = usbEnabled,
+                        onActivating = { activatingType = TetherType.USB },
                     )
                 }
                 if (showBluetooth) {
                     row(R.string.tethering_manage_bluetooth) {
+                        val btEnabled = !isProfileSwitching && (!isRoutedIpv6 || !hasActiveTether || bluetoothActive == true || activatingType == TetherType.BLUETOOTH)
                         BluetoothTetheringRow(
                             active = bluetoothActive,
+                            enabled = btEnabled,
+                            onActivating = { activatingType = TetherType.BLUETOOTH },
                             summary = buildAnnotatedString {
                                 if (bluetoothActive == null) bluetoothTethering?.activeFailureCause?.readableMessage?.let {
                                     append(it)
@@ -459,14 +488,18 @@ fun TetheringScreen(
                         )
                     }
                 }
+                val ethChecked = tetheredTypes.contains(TetherType.ETHERNET)
+                val ethEnabled = !isRoutedIpv6 || !hasActiveTether || ethChecked || activatingType == TetherType.ETHERNET
                 if (Build.VERSION.SDK_INT >= 30) row(R.string.tethering_manage_ethernet) {
                     TetheringTypeRow(
                         icon = TetherType.ETHERNET.icon,
                         title = R.string.tethering_manage_ethernet,
-                        checked = tetheredTypes.contains(TetherType.ETHERNET),
+                        checked = ethChecked,
                         summary = tetherError(context, tetherStates, TetherType.ETHERNET),
                         tetheringType = TetheringManagerCompat.TETHERING_ETHERNET,
                         snackbarHostState = snackbarHostState,
+                        enabled = ethEnabled,
+                        onActivating = { activatingType = TetherType.ETHERNET },
                     )
                 }
             }
@@ -597,13 +630,28 @@ private fun TetheringTypeRow(
     summary: AnnotatedString?,
     tetheringType: Int,
     snackbarHostState: SnackbarHostState,
+    enabled: Boolean = true,
+    onActivating: (() -> Unit)? = null,
     onConfigure: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isProfileSwitching by be.mygod.vpnhotspot.profile.ProfileManager.isTransitioning.collectAsStateWithLifecycle()
     var isTransitioning by remember(checked) { mutableStateOf(false) }
+    var wasCheckedBeforeSwitch by remember { mutableStateOf(false) }
+    LaunchedEffect(isProfileSwitching) {
+        if (isProfileSwitching) {
+            wasCheckedBeforeSwitch = checked
+        } else {
+            wasCheckedBeforeSwitch = false
+        }
+    }
 
     val toggle: () -> Unit = toggle@{
+        if (!enabled && !checked) {
+            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+            return@toggle
+        }
         if (isTransitioning) return@toggle
         if (!Settings.System.canWrite(context)) try {
             context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()))
@@ -611,6 +659,7 @@ private fun TetheringTypeRow(
         } catch (e: RuntimeException) {
             app.logEvent("manage_write_settings") { param("message", e.toString()) }
         }
+        if (!checked) onActivating?.invoke()
         isTransitioning = true
         scope.launch {
             try {
@@ -627,16 +676,37 @@ private fun TetheringTypeRow(
     }
     val effectiveSummary = if (isTransitioning) {
         AnnotatedString(if (checked) "Turning off…" else "Turning on…")
+    } else if (isProfileSwitching && (checked || wasCheckedBeforeSwitch)) {
+        AnnotatedString("Switching…")
     } else summary
 
+    val onRowClick: () -> Unit = onRowClick@{
+        if (isProfileSwitching) return@onRowClick
+        if (!enabled && !checked) {
+            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+        } else {
+            (onConfigure ?: toggle)()
+        }
+    }
+    val onSwitchToggle: () -> Unit = onSwitchToggle@{
+        if (isProfileSwitching) return@onSwitchToggle
+        if (!enabled && !checked) {
+            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+        } else {
+            toggle()
+        }
+    }
+    val rowEnabled = !isProfileSwitching
+    val switchActive = enabled && !isTransitioning && !isProfileSwitching
     TetheringRow(
         icon = icon,
         title = stringResource(title),
         summary = effectiveSummary,
         checked = checked,
-        switchEnabled = !isTransitioning,
-        onClick = onConfigure ?: toggle,
-        onCheckedChange = if (onConfigure == null) null else toggle,
+        enabled = rowEnabled,
+        switchEnabled = switchActive,
+        onClick = onRowClick,
+        onCheckedChange = if (onConfigure == null) null else onSwitchToggle,
     )
 }
 
@@ -646,17 +716,39 @@ private fun BluetoothTetheringRow(
     summary: AnnotatedString,
     bluetoothTethering: BluetoothTethering?,
     snackbarHostState: SnackbarHostState,
+    enabled: Boolean = true,
+    onActivating: (() -> Unit)? = null,
     onRefresh: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isProfileSwitching by be.mygod.vpnhotspot.profile.ProfileManager.isTransitioning.collectAsStateWithLifecycle()
+    var wasActiveBeforeSwitch by remember { mutableStateOf(false) }
+    LaunchedEffect(isProfileSwitching) {
+        if (isProfileSwitching) {
+            wasActiveBeforeSwitch = active == true
+        } else {
+            wasActiveBeforeSwitch = false
+        }
+    }
     val scope = rememberCoroutineScope()
+    val effectiveSummary = if (isProfileSwitching && (active == true || wasActiveBeforeSwitch)) {
+        AnnotatedString("Switching…")
+    } else summary
+    val btSwitchEnabled = enabled && !isProfileSwitching && bluetoothTethering != null
+    val btRowEnabled = !isProfileSwitching && bluetoothTethering != null
     TetheringRow(
         icon = R.drawable.ic_bluetooth,
         title = stringResource(R.string.tethering_manage_bluetooth),
-        summary = summary,
+        summary = effectiveSummary,
         checked = active == true,
-        enabled = bluetoothTethering != null,
+        enabled = btRowEnabled,
+        switchEnabled = btSwitchEnabled,
         onClick = {
+            if (isProfileSwitching) return@TetheringRow
+            if (!enabled && active != true) {
+                Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+                return@TetheringRow
+            }
             if (!Settings.System.canWrite(context)) try {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()))
                 return@TetheringRow
@@ -669,10 +761,13 @@ private fun BluetoothTetheringRow(
                         bluetoothTethering?.stop()
                     }
                 }
-                false -> scope.launch {
-                    runTethering(context, snackbarHostState, TetherType.BLUETOOTH, onRefresh) {
+                false -> {
+                    onActivating?.invoke()
+                    scope.launch {
+                        runTethering(context, snackbarHostState, TetherType.BLUETOOTH, onRefresh) {
                         bluetoothTethering?.start(context)
                     }
+                }
                 }
                 null -> ManageBar.start(context::startActivity)
             }
@@ -699,13 +794,20 @@ private fun TetheringRow(
         }
     }
     if (onCheckedChange == null) {
-        PreferenceSwitchRow(
+        PreferenceRow(
             icon = icon,
             title = title,
             summaryContent = summaryContent,
-            checked = checked,
-            enabled = enabled && switchEnabled,
-            onCheckedChange = { onClick() },
+            enabled = enabled,
+            trailing = {
+                PreferenceSwitch(
+                    checked = checked,
+                    modifier = Modifier.clearAndSetSemantics { },
+                    enabled = switchEnabled,
+                    onCheckedChange = null,
+                )
+            },
+            onClick = { if (enabled) onClick() },
         )
     } else {
         val (rowFocusModifier, switchFocusModifier) = rememberPreferenceSplitFocusModifiers()
@@ -721,7 +823,7 @@ private fun TetheringRow(
                     checked = checked,
                     modifier = switchFocusModifier,
                     enabled = switchEnabled,
-                    onCheckedChange = { onCheckedChange() },
+                    onCheckedChange = { onCheckedChange?.invoke() ?: onClick() },
                 )
             },
             onClick = onClick,

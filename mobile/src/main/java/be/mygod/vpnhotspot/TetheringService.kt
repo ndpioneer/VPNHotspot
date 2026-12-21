@@ -149,7 +149,8 @@ class TetheringService : NetlinkNeighbourMonitoringService() {
             inactiveIfaceSet.value = inactiveIfaces
             this@TetheringService.managedIfaces.value = managedIfaces
         }
-        if (managedIfaces.isEmpty()) {
+        val autoRoute = App.app.pref.getBoolean("service.autoRouteTethered", true)
+        if (managedIfaces.isEmpty() && !autoRoute) {
             interfaces.value = null
             unregisterReceiver()
             ServiceNotification.stopForeground(this)
@@ -158,6 +159,11 @@ class TetheringService : NetlinkNeighbourMonitoringService() {
             if (tetherStatesJob == null) tetherStatesJob = launchTetherStatesJob()
             interfaces.value = Interfaces(active, notificationInactive)
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (tetherStatesJob == null) tetherStatesJob = launchTetherStatesJob()
     }
 
     override fun onBind(intent: Intent?) = binder
@@ -201,10 +207,13 @@ class TetheringService : NetlinkNeighbourMonitoringService() {
                         }
                     }
                     onDownstreamsChangedLocked()
-                } else if (downstreams.isEmpty()) withContext(Dispatchers.Main) {
-                    if (stopSelfResult(startId)) {
-                        interfaces.value = null
-                        ServiceNotification.stopForeground(this@TetheringService)
+                } else if (downstreams.isEmpty()) {
+                    val autoRoute = App.app.pref.getBoolean("service.autoRouteTethered", true)
+                    if (!autoRoute) withContext(Dispatchers.Main) {
+                        if (stopSelfResult(startId)) {
+                            interfaces.value = null
+                            ServiceNotification.stopForeground(this@TetheringService)
+                        }
                     }
                 }
             }

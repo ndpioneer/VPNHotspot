@@ -93,7 +93,7 @@ impl Runtime {
         netlink: &mut netlink::RequestConnection,
         resources: ProcessResources,
     ) -> Option<Self> {
-        if config.ipv6_nat.is_none() && config.routed_ipv6_prefix.is_none() {
+        if config.ipv6_nat.is_none() && config.routed_ipv6_prefix.is_none() && !config.ipv6_block {
             return None;
         }
         let config_changed = Arc::new(Notify::new());
@@ -116,6 +116,7 @@ impl Runtime {
         };
         runtime.replace_clients(config);
         if config.ipv6_nat.is_some()
+            && !config.clients.is_empty()
             && !runtime
                 .ports
                 .clients

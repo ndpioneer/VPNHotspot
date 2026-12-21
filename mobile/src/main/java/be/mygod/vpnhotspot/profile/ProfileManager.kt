@@ -30,6 +30,8 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
+    private val _isTransitioning = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isTransitioning = _isTransitioning.asStateFlow()
     private const val KEY_PROFILES = "service.hotspotProfiles"
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
@@ -166,6 +168,15 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     suspend fun applyProfile(profile: HotspotProfile, snackbarHostState: SnackbarHostState): Boolean {
+        _isTransitioning.value = true
+        try {
+            return doApplyProfile(profile, snackbarHostState)
+        } finally {
+            _isTransitioning.value = false
+        }
+    }
+
+    private suspend fun doApplyProfile(profile: HotspotProfile, snackbarHostState: SnackbarHostState): Boolean {
         val snap = profile.snapshot
         val current = captureCurrentSnapshot()
 
@@ -232,6 +243,11 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             try {
                 delay(400)
                 TetheringManagerCompat.startTethering(TetheringManager.TETHERING_WIFI, true)
+                // Wait for Wi-Fi AP to re-appear or up to 2 seconds so transition does not drop prematurely
+                for (i in 0 until 20) {
+                    delay(100)
+                    if (WifiApManager.isWifiApEnabled) break
+                }
             } catch (e: Exception) {
                 Timber.w(e, "Failed to restart Wi-Fi tethering after profile switch")
             }

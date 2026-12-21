@@ -96,6 +96,20 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         ServiceNotification.updateNotificationChannels()
+        initAutoRouteMonitor()
+    }
+
+    private fun initAutoRouteMonitor() {
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            be.mygod.vpnhotspot.net.TetherStates.flow.collect { states ->
+                if (states.tethered.isNotEmpty() && pref.getBoolean("service.autoRouteTethered", true)) {
+                    androidx.core.content.ContextCompat.startForegroundService(
+                        this@App,
+                        Intent(this@App, TetheringService::class.java),
+                    )
+                }
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

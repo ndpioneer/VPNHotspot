@@ -1,5 +1,8 @@
 package be.mygod.vpnhotspot.ui.profile
 
+import android.widget.Toast
+import be.mygod.vpnhotspot.App
+
 import android.net.wifi.SoftApConfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -182,7 +185,7 @@ fun ProfileSelectorSheet(
                             parentScope.launch {
                                 val success = ProfileManager.applyProfile(profile, snackbarHostState)
                                 if (success) {
-                                    snackbarHostState.showLongSnackbar("Applied profile \"${profile.name}\"")
+                                    Toast.makeText(App.app, "Applied profile \"${profile.name}\"", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -202,7 +205,7 @@ fun ProfileSelectorSheet(
                     val current = ProfileManager.captureCurrentSnapshot()
                     ProfileManager.saveProfile(name, current)
                     showSaveDialog = false
-                    snackbarHostState.showLongSnackbar("Saved profile \"$name\"")
+                    Toast.makeText(App.app, "Saved profile \"$name\"", Toast.LENGTH_SHORT).show()
                 }
             },
         )

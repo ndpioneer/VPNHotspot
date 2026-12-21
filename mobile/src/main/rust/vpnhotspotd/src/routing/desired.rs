@@ -245,6 +245,35 @@ impl Runtime {
             for rule in Self::ipv6_block_rules(config) {
                 push_unique(&mut mutations, RoutingMutation::Iptables(rule));
             }
+
+            // Immediately flush any existing carrier IPv6 addresses on the downstream interface
+            if let Ok(index) = netlink::link_index(&mut self.connection, &config.downstream).await {
+                if let Ok(addresses) = self.connection.dump_addresses(index).await {
+                    for msg in addresses {
+                        if msg.header.family != rtnetlink::packet_route::AddressFamily::Inet6 {
+                            continue;
+                        }
+                        for attr in &msg.attributes {
+                            let ip = match attr {
+                                rtnetlink::packet_route::address::AddressAttribute::Address(std::net::IpAddr::V6(addr))
+                                | rtnetlink::packet_route::address::AddressAttribute::Local(std::net::IpAddr::V6(addr)) => *addr,
+                                _ => continue,
+                            };
+                            if !ip.is_unicast_link_local() && !ip.is_loopback() && !ip.is_multicast() {
+                                push_unique(
+                                    &mut mutations,
+                                    RoutingMutation::Ip(IpCommand::Address(IpAddressCommand {
+                                        operation: IpOperation::Delete,
+                                        address: std::net::IpAddr::V6(ip),
+                                        prefix_len: msg.header.prefix_len,
+                                        interface: config.downstream.clone(),
+                                    })),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         if config.ipv6_nat.is_some()
             && self.ipv6_nat_intercept_mode.is_none()

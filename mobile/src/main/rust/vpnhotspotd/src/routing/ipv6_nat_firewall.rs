@@ -109,6 +109,26 @@ impl Ipv6NatFirewall {
             IptablesRule::new(
                 IptablesTarget::Ipv6,
                 "filter",
+                "vpnhotspot_v6_output",
+                vec![
+                    "-o".into(),
+                    config.downstream.clone(),
+                    "-p".into(),
+                    "icmpv6".into(),
+                    "--icmpv6-type".into(),
+                    "134".into(),
+                    "-m".into(),
+                    "mark".into(),
+                    "!".into(),
+                    "--mark".into(),
+                    "0x00030063/0x0003ffff".into(),
+                    "-j".into(),
+                    "DROP".into(),
+                ],
+            ),
+            IptablesRule::new(
+                IptablesTarget::Ipv6,
+                "filter",
                 "vpnhotspot_v6_forward",
                 vec![
                     "-i".into(),

@@ -251,7 +251,7 @@ fn system_ra_drop_rule() -> IptablesRule {
             "-p".into(),
             "icmpv6".into(),
             "--icmpv6-type".into(),
-            "router-advertisement".into(),
+            "134".into(),
             "-m".into(),
             "mark".into(),
             "!".into(),

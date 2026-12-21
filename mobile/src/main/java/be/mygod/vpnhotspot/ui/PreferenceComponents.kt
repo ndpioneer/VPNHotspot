@@ -38,6 +38,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
@@ -456,10 +458,13 @@ fun rememberPreferenceSplitFocusModifiers(): Pair<Modifier, Modifier> {
 @OptIn(ExperimentalMaterial3Api::class)
 fun VpnHotspotModalBottomSheet(
     onDismissRequest: () -> Unit,
+    skipPartiallyExpanded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top) },
         content = content,
     )

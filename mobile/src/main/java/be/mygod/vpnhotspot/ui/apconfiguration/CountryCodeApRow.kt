@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +19,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,6 +81,7 @@ fun CountryCodeApRow() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CountryCodeSelectionSheet(
     currentCode: String?,
@@ -94,7 +100,7 @@ private fun CountryCodeSelectionSheet(
         }
     }
 
-    VpnHotspotModalBottomSheet(onDismissRequest = onDismiss) {
+    VpnHotspotModalBottomSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
         Text(
             text = stringResource(R.string.wifi_country_code_title),
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -125,58 +131,43 @@ private fun CountryCodeSelectionSheet(
         )
 
         val listState = rememberLazyListState()
+        val totalCount = if (trimmedQuery.isEmpty()) filtered.size + 1 else filtered.size
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 280.dp)
+                .weight(1f, fill = false)
+                .imePadding(),
             contentPadding = modalBottomSheetListContentPadding(),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
+                androidx.compose.material3.ListItemDefaults.SegmentedGap
+            ),
         ) {
             if (trimmedQuery.isEmpty()) {
                 item(key = "__system_default__") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(null) }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    be.mygod.vpnhotspot.ui.PreferenceSelectionRow(
+                        index = 0,
+                        count = totalCount,
+                        selected = currentCode.isNullOrEmpty(),
+                        title = stringResource(R.string.wifi_country_code_system_default),
                     ) {
-                        RadioButton(
-                            selected = currentCode.isNullOrEmpty(),
-                            onClick = { onSelect(null) },
-                        )
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            text = stringResource(R.string.wifi_country_code_system_default),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                        onSelect(null)
                     }
                 }
             }
 
-            items(filtered, key = { it.code }) { country ->
+            items(filtered.size, key = { filtered[it].code }) { i ->
+                val country = filtered[i]
+                val index = if (trimmedQuery.isEmpty()) i + 1 else i
                 val isSelected = currentCode.equals(country.code, ignoreCase = true)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelect(country.code) }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                be.mygod.vpnhotspot.ui.PreferenceSelectionRow(
+                    index = index,
+                    count = totalCount,
+                    selected = isSelected,
+                    title = "${country.emoji}  ${country.code} — ${country.name}",
                 ) {
-                    RadioButton(
-                        selected = isSelected,
-                        onClick = { onSelect(country.code) },
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = country.emoji,
-                        fontSize = 20.sp,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "${country.code} — ${country.name}",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
+                    onSelect(country.code)
                 }
             }
         }

@@ -14,6 +14,7 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.keyframes
@@ -386,7 +387,33 @@ fun VpnHotspotApp(clientViewModel: ClientViewModel) {
                 }
             }
             for (destination in AppDestination.entries) {
-                composable(destination.route) {
+                composable(
+                    destination.route,
+                    enterTransition = {
+                        slideIntoContainer(
+                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(300),
+                        ) + fadeIn(animationSpec = tween(300))
+                    },
+                    exitTransition = {
+                        slideOutOfContainer(
+                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(300),
+                        ) + fadeOut(animationSpec = tween(300))
+                    },
+                    popEnterTransition = {
+                        slideIntoContainer(
+                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(300),
+                        ) + fadeIn(animationSpec = tween(300))
+                    },
+                    popExitTransition = {
+                        slideOutOfContainer(
+                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(300),
+                        ) + fadeOut(animationSpec = tween(300))
+                    },
+                ) {
                     Box(
                         Modifier
                             .fillMaxSize()

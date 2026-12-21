@@ -73,7 +73,7 @@ pub(crate) fn spawn_loop(
             let now = Instant::now();
             let current = {
                 let current = config.lock().await;
-                if current.ipv6_nat.is_none() && current.routed_ipv6_prefix.is_none() {
+                if current.ipv6_nat.is_none() && current.routed_ipv6_prefix.is_none() && !current.ipv6_block {
                     break;
                 }
                 current.clone()
@@ -160,6 +160,12 @@ pub(crate) fn spawn_loop(
                             send_current = true;
                             purge_downstream_carrier_address(&mut netlink, &current.downstream, prefix).await;
                         }
+                    }
+                } else if current.ipv6_block {
+                    for prefix in mtu_prefixes {
+                        suppressed_prefixes.insert(prefix, now + SUPPRESSED_RA_WINDOW);
+                        send_current = true;
+                        purge_downstream_carrier_address(&mut netlink, &current.downstream, prefix).await;
                     }
                 }
             }

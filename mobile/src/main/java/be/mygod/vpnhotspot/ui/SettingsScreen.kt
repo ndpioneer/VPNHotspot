@@ -702,7 +702,7 @@ private fun rememberPreferenceString(key: String): State<String?> {
 }
 
 @Composable
-private fun rememberPreferenceBoolean(key: String, defaultValue: Boolean): State<Boolean> {
+internal fun rememberPreferenceBoolean(key: String, defaultValue: Boolean): State<Boolean> {
     val pref = app.pref
     return produceState(initialValue = pref.getBoolean(key, defaultValue), key, defaultValue) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, changed ->
