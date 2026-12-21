@@ -10,3 +10,6 @@
 /.codex
 /.kotlin/
 release/
+
+*.jks
+*.keystore

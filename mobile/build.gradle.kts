@@ -1,3 +1,4 @@
+import java.util.Properties
 import groovy.json.JsonOutput
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
@@ -232,8 +233,8 @@ android {
         applicationId = "be.mygod.vpnhotspot"
         minSdk = 29
         targetSdk = 37
-	versionCode = 2017
-        versionName = "3.2.0"
+	versionCode = 2018
+        versionName = "3.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     splits {
@@ -248,12 +249,31 @@ android {
         buildConfig = true
         compose = true
     }
+    signingConfigs {
+        create("release") {
+            val localProps = Properties()
+            val propFile = rootProject.file("local.properties")
+            if (propFile.exists()) {
+                propFile.inputStream().use { localProps.load(it) }
+            }
+            val storeFilePath = localProps.getProperty("RELEASE_STORE_FILE")
+            if (storeFilePath != null) {
+                val resolved = rootProject.file(storeFilePath)
+                val fallback = rootProject.file("release.keystore")
+                storeFile = if (resolved.exists()) resolved else fallback
+                storePassword = localProps.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = localProps.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = localProps.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         debug {
             isPseudoLocalesEnabled = true
         }
         release {
-signingConfig = signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.getByName("release")
+            signingConfig = if (releaseSigning.storeFile?.exists() == true) releaseSigning else signingConfigs.getByName("debug")
             // Enables R8 code optimization and resource shrinking; keep rules are in src/main/keepRules.
             optimization {
                 enable = true

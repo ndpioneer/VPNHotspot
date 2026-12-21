@@ -761,9 +761,9 @@ private fun PrefixPreferenceRow(
     val draftText = draft.text.trim()
     val isValid = draftText.isEmpty() || try {
         val parts = draftText.split("/")
-        val addr = java.net.InetAddress.getByName(parts[0])
+        val addr = android.net.InetAddresses.parseNumericAddress(parts[0])
         val len = parts.getOrNull(1)?.toIntOrNull() ?: 64
-        addr is java.net.Inet6Address && len in 1..128
+        addr is java.net.Inet6Address && len == 64
     } catch (_: Exception) {
         false
     }

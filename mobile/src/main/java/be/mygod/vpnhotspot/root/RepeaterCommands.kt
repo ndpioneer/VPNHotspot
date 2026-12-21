@@ -189,8 +189,8 @@ object RepeaterCommands {
             SupplicantStatusCode.FAILURE_UNSUPPORTED -> "FAILURE_UNSUPPORTED"
             SupplicantStatusCode.FAILURE_ONGOING_REQUEST -> "FAILURE_ONGOING_REQUEST"
             SupplicantStatusCode.FAILURE_DATA_NOT_AVAILABLE -> "FAILURE_DATA_NOT_AVAILABLE"
-            13 -> "FAILURE_RTT_CONTROLLER_INVALID"
-            14 -> "FAILURE_OP_NOT_AVAILABLE"
+            SupplicantStatusCode.FAILURE_RTT_CONTROLLER_INVALID -> "FAILURE_RTT_CONTROLLER_INVALID"
+            SupplicantStatusCode.FAILURE_OP_NOT_AVAILABLE -> "FAILURE_OP_NOT_AVAILABLE"
             else -> e.errorCode.toString()
         }
         throw ServiceSpecificException(e.errorCode, "P2P supplicant AIDL $operation failed: $status" +

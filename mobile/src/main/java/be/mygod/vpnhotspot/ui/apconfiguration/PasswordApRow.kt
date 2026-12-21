@@ -3,8 +3,12 @@ package be.mygod.vpnhotspot.ui.apconfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.getSystemService
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.InputTransformation
@@ -92,12 +96,18 @@ fun PasswordApRow(state: ApConfigurationState) {
                     } else null,
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            val clipboard = LocalClipboardManager.current
+                            val context = LocalContext.current
                             val copyTooltip = stringResource(android.R.string.copy)
                             TooltipIconButton(
                                 tooltip = copyTooltip,
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(password))
+                                    val clip = ClipData.newPlainText(null, password)
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        clip.description.extras = (clip.description.extras ?: android.os.PersistableBundle()).apply {
+                                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                        }
+                                    }
+                                    context.getSystemService<ClipboardManager>()?.setPrimaryClip(clip)
                                 },
                             ) {
                                 Icon(

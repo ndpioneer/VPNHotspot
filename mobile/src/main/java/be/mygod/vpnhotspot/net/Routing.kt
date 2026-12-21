@@ -335,8 +335,8 @@ val ipsecForwardPolicy = event.payload?.ipsec_forward_policy ?: throw IOExceptio
             if (customPrefix != null) {
                 try {
                     val parts = customPrefix.split("/")
-                    val addr = java.net.InetAddress.getByName(parts[0])
-                    val length = parts.getOrNull(1)?.toIntOrNull() ?: 64
+                    val addr = android.net.InetAddresses.parseNumericAddress(parts[0])
+                    val length = 64
                     val raw = addr.address.copyOf()
                     // If user entered a plain network prefix ending in ::0, default downstream router to ::1
                     val hasHostBits = (8 until 16).any { raw[it].toInt() != 0 }

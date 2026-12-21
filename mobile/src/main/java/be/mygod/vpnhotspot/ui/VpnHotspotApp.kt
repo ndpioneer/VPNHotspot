@@ -381,30 +381,10 @@ fun VpnHotspotApp(clientViewModel: ClientViewModel) {
             for (destination in AppDestination.entries) {
                 composable(
                     destination.route,
-                    enterTransition = {
-                        slideIntoContainer(
-                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
-                            animationSpec = tween(300),
-                        ) + fadeIn(animationSpec = tween(300))
-                    },
-                    exitTransition = {
-                        slideOutOfContainer(
-                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.Start,
-                            animationSpec = tween(300),
-                        ) + fadeOut(animationSpec = tween(300))
-                    },
-                    popEnterTransition = {
-                        slideIntoContainer(
-                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
-                            animationSpec = tween(300),
-                        ) + fadeIn(animationSpec = tween(300))
-                    },
-                    popExitTransition = {
-                        slideOutOfContainer(
-                            towards = androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.End,
-                            animationSpec = tween(300),
-                        ) + fadeOut(animationSpec = tween(300))
-                    },
+                    enterTransition = { fadeIn(tween(200)) },
+                    exitTransition = { fadeOut(tween(200)) },
+                    popEnterTransition = { fadeIn(tween(200)) },
+                    popExitTransition = { fadeOut(tween(200)) },
                 ) {
                     Box(
                         Modifier

@@ -26,7 +26,7 @@ pub(crate) async fn read_counters(
         let client_macs_v4 = client_macs(configs);
         if !client_macs_v4.is_empty() {
             let mut counters = HashMap::new();
-            let _ = firewall::restore_stdout_lines(
+            firewall::restore_stdout_lines(
                 IptablesTarget::Ipv4,
                 "*filter\n-nvx -L vpnhotspot_stats\nCOMMIT\n",
                 |line| {
@@ -51,7 +51,7 @@ pub(crate) async fn read_counters(
                     counter.update_if_missing(line.direction, line.packets, line.bytes);
                 },
             )
-            .await;
+            .await?;
             result.extend(
                 counters
                     .into_iter()
@@ -82,7 +82,7 @@ pub(crate) async fn read_counters(
                 received_bytes: u64,
             }
             let mut counters: HashMap<(String, Ipv6Addr), V6Counter> = HashMap::new();
-            let _ = firewall::restore_stdout_lines(
+            firewall::restore_stdout_lines(
                 IptablesTarget::Ipv6,
                 "*filter\n-nvx -L vpnhotspot_stats\nCOMMIT\n",
                 |line| {
@@ -138,7 +138,7 @@ pub(crate) async fn read_counters(
                     }
                 },
             )
-            .await;
+            .await?;
 
             for ((downstream, addr), c) in counters {
                 result.push(daemon::TrafficCounter {

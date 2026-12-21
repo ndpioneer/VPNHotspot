@@ -59,6 +59,8 @@ impl Runtime {
                     "mangle",
                     "FORWARD",
                     vec![
+                        "-i".into(),
+                        config.downstream.clone(),
                         "-p".into(),
                         "tcp".into(),
                         "--tcp-flags".into(),
@@ -198,15 +200,8 @@ impl Runtime {
                 }
             }
         } else {
-            // Actively suppress DHCPv4 server & all downstream IPv4 forwarding
+            // Actively block all downstream IPv4 forwarding and local traffic
             for (table, chain, args) in [
-                // Block incoming client DHCP requests
-                ("raw", "PREROUTING", vec!["-i".into(), config.downstream.clone(), "-p".into(), "udp".into(), "--dport".into(), "67".into(), "-j".into(), "DROP".into()]),
-                ("filter", "INPUT", vec!["-i".into(), config.downstream.clone(), "-p".into(), "udp".into(), "--dport".into(), "67".into(), "-j".into(), "DROP".into()]),
-                // Block outgoing system DHCP offers/acks (both sport 67 and dport 68)
-                ("filter", "OUTPUT", vec!["-o".into(), config.downstream.clone(), "-p".into(), "udp".into(), "--sport".into(), "67".into(), "-j".into(), "DROP".into()]),
-                ("filter", "OUTPUT", vec!["-o".into(), config.downstream.clone(), "-p".into(), "udp".into(), "--dport".into(), "68".into(), "-j".into(), "DROP".into()]),
-                // Block all downstream IPv4 forwarding and local traffic
                 ("raw", "PREROUTING", vec!["-i".into(), config.downstream.clone(), "-j".into(), "DROP".into()]),
                 ("filter", "INPUT", vec!["-i".into(), config.downstream.clone(), "-j".into(), "DROP".into()]),
                 ("filter", "FORWARD", vec!["-i".into(), config.downstream.clone(), "-j".into(), "DROP".into()]),
@@ -413,7 +408,7 @@ impl Runtime {
                 })),
             );
             let mut seen_upstreams = HashSet::new();
-            for ifname in &config.primary_upstream_interfaces {
+            for ifname in config.primary_upstream_interfaces.iter().chain(config.fallback_upstream_interfaces.iter()) {
                 if !seen_upstreams.insert(ifname.as_str()) {
                     continue;
                 }
@@ -448,6 +443,8 @@ impl Runtime {
                     "mangle",
                     "FORWARD",
                     vec![
+                        "-i".into(),
+                        config.downstream.clone(),
                         "-p".into(),
                         "tcp".into(),
                         "--tcp-flags".into(),

@@ -4,6 +4,7 @@ use crate::firewall::IptablesTarget;
 use vpnhotspotd::shared::icmp_nat::icmp_echo_rule_args;
 use vpnhotspotd::shared::model::{
     Ipv6NatConfig, Ipv6NatPorts, SessionConfig, DAEMON_ICMP_NFQUEUE_NUM,
+    DAEMON_REPLY_MARK, DAEMON_REPLY_MARK_MASK,
 };
 
 use super::iptables::{IptablesChain, IptablesRule};
@@ -130,7 +131,7 @@ impl Ipv6NatFirewall {
                     "mark".into(),
                     "!".into(),
                     "--mark".into(),
-                    "0x00030063/0x0003ffff".into(),
+                    format!("0x{DAEMON_REPLY_MARK:08x}/0x{DAEMON_REPLY_MARK_MASK:08x}").into(),
                     "-j".into(),
                     "DROP".into(),
                 ],

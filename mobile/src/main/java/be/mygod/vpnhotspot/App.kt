@@ -127,10 +127,14 @@ registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
         kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             be.mygod.vpnhotspot.net.TetherStates.flow.collect { states ->
                 if (states.tethered.isNotEmpty() && pref.getBoolean("service.autoRouteTethered", true)) {
-                    androidx.core.content.ContextCompat.startForegroundService(
-                        this@App,
-                        Intent(this@App, TetheringService::class.java),
-                    )
+                    try {
+                        androidx.core.content.ContextCompat.startForegroundService(
+                            this@App,
+                            Intent(this@App, TetheringService::class.java),
+                        )
+                    } catch (e: IllegalStateException) {
+                        timber.log.Timber.w(e)
+                    }
                 }
             }
         }

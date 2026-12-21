@@ -490,7 +490,7 @@ fun TetheringScreen(
                     }
                 }
                 val ethChecked = tetheredTypes.contains(TetherType.ETHERNET)
-                val ethEnabled = !isRoutedIpv6 || !hasActiveTether || ethChecked || activatingType == TetherType.ETHERNET
+                val ethEnabled = !isProfileSwitching && (!isRoutedIpv6 || !hasActiveTether || ethChecked || activatingType == TetherType.ETHERNET)
                 if (Build.VERSION.SDK_INT >= 30) row(R.string.tethering_manage_ethernet) {
                     TetheringTypeRow(
                         icon = TetherType.ETHERNET.icon,

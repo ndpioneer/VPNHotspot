@@ -484,7 +484,9 @@ match tproxy::create_udp_listener(config.reply_mark).and_then(|listener| {
                 );
             }
         }
-        let Some(ipv6_nat) = snapshot.ipv6_nat.as_ref() else {
+        let routed_pfx = snapshot.routed_ipv6_prefix;
+        let nat_pfx = snapshot.ipv6_nat.as_ref().map(|n| n.gateway);
+        let Some(prefix) = routed_pfx.or(nat_pfx) else {
             return;
         };
         let mut prefixes = if withdraw_cleanup {
@@ -492,7 +494,7 @@ match tproxy::create_udp_listener(config.reply_mark).and_then(|listener| {
         } else {
             Vec::new()
         };
-        prefixes.push(ipv6_nat.gateway);
+        prefixes.push(prefix);
         ra::withdraw_prefixes_once(netlink, snapshot, &prefixes, false).await;
     }
 }
