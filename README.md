@@ -87,6 +87,7 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (prior to API 30) `Landroid/net/ConnectivityManager;->EXTRA_AVAILABLE_TETHER:Ljava/lang/String;,max-target-r`
 * (prior to API 30) `Landroid/net/ConnectivityManager;->ACTION_TETHER_STATE_CHANGED:Ljava/lang/String;,max-target-r`
 * (prior to API 30) `Landroid/net/ConnectivityManager;->EXTRA_ERRORED_TETHER:Ljava/lang/String;,max-target-r`
+* (on API 30) `Landroid/net/ConnectivityManager;->mContext:Landroid/content/Context;,greylist-max-o`
 * (since API 30) `Landroid/net/ConnectivityModuleConnector;->IN_PROCESS_SUFFIX:Ljava/lang/String;`
 * (since API 31) `Landroid/net/INetd$Stub;->asInterface(Landroid/os/IBinder;)Landroid/net/INetd;`
 * (since API 31) `Landroid/net/INetd;->ipSecUpdateSecurityPolicy(IIILjava/lang/String;Ljava/lang/String;IIII)V`
@@ -144,6 +145,7 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * `Landroid/hardware/wifi/supplicant/V1_0/ISupplicant$listInterfacesCallback;->onValues(Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatus;Ljava/util/ArrayList;)V`
 * `Landroid/hardware/wifi/supplicant/V1_0/ISupplicantP2pIface;->asInterface(Landroid/os/IHwBinder;)Landroid/hardware/wifi/supplicant/V1_0/ISupplicantP2pIface;`
 * `Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatusCode;->FAILURE_ARGS_INVALID:I`
+* `Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatusCode;->FAILURE_UNKNOWN:I`
 * `Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatus;->code:I`
 * `Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatus;->debugMessage:Ljava/lang/String;`
 * `Landroid/hardware/wifi/supplicant/V1_2/ISupplicantP2pIface;->addGroup_1_2(Ljava/util/ArrayList;Ljava/lang/String;ZI[BZ)Landroid/hardware/wifi/supplicant/V1_0/SupplicantStatus;`
@@ -204,6 +206,18 @@ Other:
 * (since API 31) Relevant netd APEX classes used here, including `android.net.INetd*`,
   may be jarjar-relocated under the optional prefixes
   `android.net.connectivity` or `com.android.connectivity`.
+* The repeater assumes `WIFI_P2P_CONNECTION_CHANGED_ACTION` reports a removed group (`groupFormed` false) once `WifiP2pManager.removeGroup` has completed.
+  Only after `removeGroup` reports success does the repeater wait for that broadcast before a restart may create or adopt a group: it skips the wait on `BUSY`, which it takes to mean the group is already going away, and losing the `WifiP2pManager.Channel` abandons the wait.
+  Wi-Fi P2P becoming unavailable does not end that wait, as AOSP still removes the group, with that broadcast, first.
+  On API 30..32 AOSP sends that broadcast only to `NETWORK_SETTINGS` holders while Location is off, so there the wait also polls `requestConnectionInfo` once a second, whatever Location does, until no group is formed.
+* (prior to API 30) The repeater assumes a persistent group `wpa_supplicant` starts is announced through `WIFI_P2P_THIS_DEVICE_CHANGED_ACTION` once formed, as AOSP sends it on entering [`GroupCreatedState`](https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2561), while `WIFI_P2P_CONNECTION_CHANGED_ACTION` follows only once a client joins.
+  It therefore re-checks whether its group is ready on both broadcasts.
+* Each local-only hotspot request uses a `WifiManager` of its own, from a new `createAttributionContext` (API 30+)
+  or `createConfigurationContext` (API 29) context. This assumes, as AOSP does (see
+  `WifiApManager.newLocalOnlyHotspotManager`), that `getSystemService` caches managers per `ContextImpl` and that
+  `WifiManager` keeps its local-only hotspot callback proxy per instance: `LocalOnlyHotspotReservation.close()` and
+  its finalizer stop whichever request that proxy holds, so a reservation arriving after its request was cleaned up
+  would otherwise stop a successor's request.
 * (since API 30) When runtime `TetheringEventCallback.onLocalOnlyInterfacesChanged` is present, AOSP dispatches
   startup tether-state callbacks from one `executor.execute { ... }` block in `onCallbackStarted`,
   and later tether-state updates from one `executor.execute { ... }` block in
@@ -222,6 +236,22 @@ Other:
 * Clean flushes table 900 because that table is reserved by VPNHotspot. `IPv6 NAT` also adds its
   deterministic ULA /64 route to Android's shared `local_network` route table 97; Clean never flushes
   that table and only deletes VPNHotspot prefixes reconstructed from current interface names.
+* `IPv6 NAT` leaves downstream traffic to the phone's own non-link-local IPv6 addresses to the kernel
+  instead of proxying it, including non-DNS traffic to the NAT66 gateway, so phone services are
+  reachable there as at the IPv4 downstream address, also from blocked clients. Gateway port 53 stays
+  reserved for DNS interception and rejects DNS that is not intercepted. Replies from local sockets
+  are assumed to reach the client through AOSP's local-network rules: netd's startup
+  `from all fwmark 0x0/0x10000 lookup local_network` rule and that table 97 route for sockets not
+  explicitly bound to a network, and the downstream network's explicit rule for accepted TCP
+  sockets and reflected kernel replies. When the platform release gives each downstream its own
+  local network agent (Android 15+, on by default from 25Q4), that explicit rule selects the
+  downstream's interface table (ifindex + 1000), which is assumed to hold the kernel's prefix route
+  for the gateway address because netd sets `accept_ra_rt_table` to -1000. That traffic otherwise
+  follows Android's local-delivery rules as IPv4 tethered clients do: netd's eBPF ingress filter can
+  drop it for apps covered by a VPN, and UDP replies from apps covered by a non-bypassable VPN match
+  that VPN's UID rule first and go into the tunnel. Because netd enables `use_oif_addrs_only`, a UDP
+  service bound to `[::]` replies from the gateway address, so clients should reach phone UDP
+  services at the gateway.
 * For packet marks, Android fwmark is assumed to use low bits for netId and routing metadata.
 * `IPv6 NAT` fwmark fallback for TPROXY uses masked high reserved bits `0x10000000/0x10000000`.
   That fallback is expected on only kernels without effective `FRA_IP_PROTO` policy-rule support, which upstream Linux added in 4.17.

@@ -5,9 +5,9 @@ use std::os::fd::AsRawFd;
 use std::sync::Arc;
 use std::time::Instant;
 
-use tokio::io::unix::AsyncFd;
+use tokio::io::Interest;
 use tokio::net::UdpSocket as TokioUdpSocket;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::{select, spawn};
 use tokio_util::sync::CancellationToken;
 
@@ -20,18 +20,20 @@ use crate::{
     socket::{is_kernel_icmp_error, is_route_unreachable},
 };
 use vpnhotspotd::shared::icmp_nat::{is_special_destination, nat66_hop_limit, Nat66HopLimit};
-use vpnhotspotd::shared::model::{
-    mac_string, select_upstream_network, SelectedNetwork, SessionConfig,
-};
+use vpnhotspotd::shared::listener_error::is_persistent_receive_error;
+use vpnhotspotd::shared::model::{mac_string, select_upstream_network, SelectedNetwork};
 use vpnhotspotd::shared::nat66_counter::{Nat66CounterSource, Nat66Counters};
 
 mod icmp_error;
+mod raw_reply;
 mod reply_socket;
 mod socket_io;
 
 use icmp_error::send_packet_too_big as send_udp_packet_too_big;
 pub(super) use reply_socket::ReplySocketPool;
-use reply_socket::{report_send_response_error, send_response, ReplySocketLease};
+use reply_socket::{
+    report_send_response_error, send_response, ReplySocketLease, SendResponseError,
+};
 use socket_io::{enable_recv_hop_limit, forward_udp_datagram, recv_packet, UdpForwardResult};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -56,6 +58,7 @@ enum UdpAssociationEvent {
 struct AssociationTask {
     key: AssociationKey,
     mac: [u8; 6],
+    downstream: String,
     id: u64,
     socket: Arc<TokioUdpSocket>,
     counters: Nat66Counters,
@@ -65,25 +68,26 @@ struct AssociationTask {
     association_event_tx: mpsc::UnboundedSender<UdpAssociationEvent>,
 }
 
-pub(crate) fn spawn_loop(
+pub(super) fn spawn_loop(
+    runtime: &super::Runtime,
     listener: UdpSocket,
-    config: Arc<Mutex<SessionConfig>>,
     stop: CancellationToken,
-    resources: super::ProcessResources,
-    counters: Nat66Counters,
-    dns: crate::dns::CounterSink,
     mac: [u8; 6],
 ) -> io::Result<()> {
     let super::ProcessResources {
         icmp: icmp_dispatcher,
         reply_sockets,
-    } = resources;
-    let listener = AsyncFd::new(listener)?;
+    } = runtime.resources.clone();
+    if let Err(e) = enable_recv_hop_limit(&listener) {
+        report::io("nat66.udp_hop_limit_setup", e);
+    }
+    let listener = TokioUdpSocket::from_std(listener)?;
+    let config = runtime.shared.clone();
+    let counters = runtime.counters.clone();
+    let dns = runtime.dns.clone();
+    let closed = runtime.listener_closed.clone();
     spawn(async move {
-        let listener_fd = listener.get_ref().as_raw_fd();
-        if let Err(e) = enable_recv_hop_limit(listener.get_ref()) {
-            report::io("nat66.udp_hop_limit_setup", e);
-        }
+        let listener_fd = listener.as_raw_fd();
         let mut retained_dns = None::<ReplySocketLease>;
         let mut associations = HashMap::<AssociationKey, UdpAssociation>::new();
         let (association_event_tx, mut association_event_rx) = mpsc::unbounded_channel();
@@ -109,7 +113,7 @@ pub(crate) fn spawn_loop(
                     }
                 }
             };
-        loop {
+        'listener: loop {
             while let Ok(event) = association_event_rx.try_recv() {
                 handle_association_event(&mut associations, event);
             }
@@ -135,15 +139,12 @@ pub(crate) fn spawn_loop(
                     None => break,
                 },
                 ready = listener.readable() => {
-                    let mut ready = match ready {
-                        Ok(ready) => ready,
-                        Err(e) => {
-                            report::io("nat66.udp_readable", e);
-                            break;
-                        }
-                    };
+                    if let Err(e) = ready {
+                        report::io("nat66.udp_readable", e);
+                        break;
+                    }
                     loop {
-                        match recv_packet(listener_fd, &mut buffer) {
+                        match listener.try_io(Interest::READABLE, || recv_packet(listener_fd, &mut buffer)) {
                             Ok((size, client, destination, hop_limit)) => {
                                 let activity = Instant::now();
                                 let snapshot = config.lock().await.clone();
@@ -154,25 +155,28 @@ pub(crate) fn spawn_loop(
                                     let query = buffer[..size].to_vec();
                                     let reply_socket = match retained_dns.as_ref() {
                                         Some(retained) if retained.source() == destination => {
-                                            retained.try_clone()
+                                            retained.try_clone().map_err(SendResponseError::from)
                                         }
-                                        _ => reply_sockets.lease(destination).and_then(|retained| {
-                                            retained.prepare()?;
-                                            let query = retained.try_clone()?;
-                                            retained_dns = Some(retained);
-                                            Ok(query)
-                                        }),
+                                        _ => reply_sockets
+                                            .lease(destination)
+                                            .map_err(SendResponseError::from)
+                                            .and_then(|retained| {
+                                                retained.prepare()?;
+                                                let query = retained.try_clone()?;
+                                                retained_dns = Some(retained);
+                                                Ok(query)
+                                            }),
                                     };
                                     let reply_socket = match reply_socket {
                                         Ok(socket) => socket,
                                         Err(e) => {
-                                            report::io_with_details(
+                                            report_send_response_error(
                                                 "nat66.dns_udp_reply_socket",
                                                 e,
-                                                [
-                                                    ("client", client.to_string()),
-                                                    ("destination", destination.to_string()),
-                                                ],
+                                                mac,
+                                                client,
+                                                destination,
+                                                &snapshot.downstream,
                                             );
                                             continue;
                                         }
@@ -193,8 +197,10 @@ pub(crate) fn spawn_loop(
                                                         report_send_response_error(
                                                             "nat66.dns_udp_response",
                                                             e,
+                                                            mac,
                                                             client,
                                                             destination,
+                                                            &snapshot.downstream,
                                                         );
                                                     }
                                                 }
@@ -309,7 +315,7 @@ pub(crate) fn spawn_loop(
                                         log_connection_error("setup", mac, client, destination, selection, &e);
                                         continue;
                                     }
-                                    Err(UpstreamConnectError::Connect(e)) if is_route_unreachable(&e) => {
+                                    Err(UpstreamConnectError::Connect(e)) if is_route_unreachable(&e) || e.raw_os_error() == Some(libc::EADDRNOTAVAIL) => {
                                         log_connection_error("connect", mac, client, destination, selection, &e);
                                         continue;
                                     }
@@ -440,6 +446,7 @@ pub(crate) fn spawn_loop(
                                 spawn(AssociationTask {
                                     key,
                                     mac,
+                                    downstream: snapshot.downstream.clone(),
                                     id: association_id,
                                     socket: upstream.clone(),
                                     counters: counters.clone(),
@@ -459,13 +466,23 @@ pub(crate) fn spawn_loop(
                                     },
                                 );
                             }
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                                ready.clear_ready();
-                                break;
-                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                             Err(e) => {
-                                report::io("nat66.udp_recv", e);
+                                let terminal = is_persistent_receive_error(&e);
+                                report::io_with_details(
+                                    "nat66.udp_recv",
+                                    e,
+                                    [("mac", mac_string(&mac))],
+                                );
+                                if terminal {
+                                    // As in the TCP accept loop: the cancelled token tells the
+                                    // session owner to release this listener and withdraw its
+                                    // TPROXY rule.
+                                    stop.cancel();
+                                    closed.notify_one();
+                                    break 'listener;
+                                }
                                 break;
                             }
                         }
@@ -518,8 +535,10 @@ impl AssociationTask {
                             report_send_response_error(
                                 "nat66.udp_response",
                                 e,
+                                self.mac,
                                 self.key.client,
                                 self.key.destination,
+                                &self.downstream,
                             );
                             break;
                         }

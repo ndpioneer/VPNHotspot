@@ -1,6 +1,7 @@
 package be.mygod.vpnhotspot
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
@@ -12,6 +13,7 @@ import android.content.pm.ProviderInfo
 import android.content.res.Configuration
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.ServiceSpecificException
 import android.os.StrictMode
 import android.os.SystemProperties
@@ -23,18 +25,22 @@ import android.widget.Toast
 import androidx.annotation.Size
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.material3.Typography
 import androidx.core.content.getSystemService
 import be.mygod.librootkotlinx.NoShellException
 import be.mygod.vpnhotspot.room.AppDatabase
 import be.mygod.vpnhotspot.root.RootManager
+import be.mygod.vpnhotspot.ui.theme.vpnHotspotColorScheme
 import be.mygod.vpnhotspot.util.CrashlyticsKeyProvider
 import be.mygod.vpnhotspot.util.DeviceStorageApp
 import be.mygod.vpnhotspot.util.InPlaceExecutor
 import be.mygod.vpnhotspot.util.Services
+import be.mygod.vpnhotspot.util.findCause
 import be.mygod.vpnhotspot.util.getRootCause
 import be.mygod.vpnhotspot.util.privateLookup
 import be.mygod.vpnhotspot.widget.SmartSnackbar
 import com.google.android.gms.dynamite.DynamiteModule
+import com.google.android.gms.oss.licenses.v2.OssLicensesMenuActivity
 import kotlinx.coroutines.DEBUG_PROPERTY_NAME
 import kotlinx.coroutines.DEBUG_PROPERTY_VALUE_ON
 import kotlinx.coroutines.GlobalScope
@@ -63,7 +69,10 @@ class App : Application() {
             android.preference.PreferenceManager.getDefaultSharedPreferencesName(this))
         deviceStorage.moveDatabaseFrom(this, AppDatabase.DB_NAME)
         Services.init { this }
+    }
 
+    override fun onCreate() {
+        super.onCreate()
         val isDebug = try {
             when {
                 packageManager.hasSigningCertificate(packageName, byteArrayOf(0x72, 0x4f, 0xff.toByte(), 0xe1.toByte(), 0x7e, 0x11, 0x88.toByte(), 0x53, 0x3c, 0x0d, 0x6a, 0x7a, 0xf3.toByte(), 0xc1.toByte(), 0xdc.toByte(), 0x12, 0x94.toByte(), 0x7c, 0xb5.toByte(), 0x54, 0x32, 0x3a, 0xf2.toByte(), 0xb1.toByte(), 0x87.toByte(), 0xc1.toByte(), 0xf5.toByte(), 0xec.toByte(), 0x19, 0x63, 0xf2.toByte(), 0xb7.toByte()), PackageManager.CERT_INPUT_SHA256) -> false
@@ -82,6 +91,7 @@ class App : Application() {
                     if (priority != Log.DEBUG || BuildConfig.DEBUG) Log.println(priority, tag, message)
                 } else {
                     if (priority >= Log.WARN || priority == Log.DEBUG) Log.println(priority, tag, message)
+
                 }
             }
         })
@@ -91,11 +101,25 @@ class App : Application() {
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().apply {
             if (BuildConfig.DEBUG) detectAll() else detectFileUriExposure()
         }.penaltyListener(InPlaceExecutor) { Timber.w(it, "StrictMode VM policy violation") }.build())
-    }
-
-    override fun onCreate() {
-        super.onCreate()
         ServiceNotification.updateNotificationChannels()
+registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            /**
+             * Without this, the licenses screen uses its own static Theme.Material3.DayNight colors. Its theme
+             * lives in process-static fields, so it is set right before every creation of the screen, including
+             * restores into a fresh process and recreation after the system palette changes.
+             */
+            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is OssLicensesMenuActivity) OssLicensesMenuActivity.setTheme(
+                    vpnHotspotColorScheme(activity, false), vpnHotspotColorScheme(activity, true), Typography())
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         initAutoRouteMonitor()
     }
 

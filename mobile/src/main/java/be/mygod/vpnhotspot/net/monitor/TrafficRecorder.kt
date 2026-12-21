@@ -10,6 +10,7 @@ import androidx.collection.ObjectList
 import be.mygod.vpnhotspot.root.daemon.DaemonTrafficSource
 import be.mygod.vpnhotspot.root.daemon.DaemonController
 import be.mygod.vpnhotspot.root.daemon.TrafficCounter
+import be.mygod.vpnhotspot.root.daemon.TrafficCounterSource
 import be.mygod.vpnhotspot.room.AppDatabase
 import be.mygod.vpnhotspot.room.TrafficRecord
 import be.mygod.vpnhotspot.widget.SmartSnackbar
@@ -44,6 +45,12 @@ object TrafficRecorder {
         val mac: MacAddress,
         val downstream: String,
         val source: CounterSource,
+        /**
+         * [TrafficCounter.generation] of a daemon-owned source. Its chain ends at the first read that omits it, so a
+         * later generation of the same source starts a new unlinked chain. IPv4 forwarding chains use 0 and end on
+         * [unregister] instead.
+         */
+        val generation: Long,
     )
 
     private var lastUpdate = 0L
@@ -59,7 +66,7 @@ object TrafficRecorder {
         .onCompletion { rescheduleUpdate() }
 
     suspend fun register(ip: InetAddress, downstream: String, mac: MacAddress) = updateMutex.withLock {
-        val key = CounterKey(mac, downstream, CounterSource(ip, null))
+        val key = CounterKey(mac, downstream, CounterSource(ip, null), 0)
         check(records[key] == null)
         val record = TrafficRecord(mac = mac, ip = ip, downstream = downstream)
         AppDatabase.instance.trafficRecordDao.insert(record)
@@ -216,20 +223,20 @@ object TrafficRecorder {
     fun counterKey(counter: TrafficCounter): CounterKey? {
         val recordSource = counterSource(counter) ?: return null
         val mac = counter.mac.takeIf { it.size == 6 }?.toByteArray() ?: return null
-        return CounterKey(MacAddress.fromBytes(mac), counter.downstream, recordSource)
+        return CounterKey(MacAddress.fromBytes(mac), counter.downstream, recordSource, counter.generation)
     }
 
-    fun counterSource(counter: TrafficCounter): CounterSource? {
-        val counterSource = counter.source
-        return counterSource?.ipv4_forward_address?.let {
-            if (it.size != 4) return@let null
-            val ip = InetAddress.getByAddress(it.toByteArray())
-            CounterSource(ip, null)
-        } ?: counterSource?.ipv6_forward_address?.let {
-            if (it.size != 16) return@let null
-            val ip = InetAddress.getByAddress(it.toByteArray())
-            CounterSource(ip, null)
-        } ?: counterSource?.daemon_source?.marker?.let { CounterSource(TrafficRecord.DAEMON_SOURCE_ADDRESS, it) }
+    fun counterSource(counter: TrafficCounter): CounterSource? = when (val source = counter.source?.source) {
+        is TrafficCounterSource.Source.Ipv4ForwardAddress -> source.value.takeIf { it.size == 4 }?.let {
+            CounterSource(InetAddress.getByAddress(it.toByteArray()), null)
+        }
+        is TrafficCounterSource.Source.Ipv6ForwardAddress -> source.value.takeIf { it.size == 16 }?.let {
+            CounterSource(InetAddress.getByAddress(it.toByteArray()), null)
+        }
+        is TrafficCounterSource.Source.DaemonSource -> source.value.marker?.let {
+            CounterSource(TrafficRecord.DAEMON_SOURCE_ADDRESS, it)
+        }
+        null -> null
     }
 
     private val DaemonTrafficSource.marker get() = when (this) {

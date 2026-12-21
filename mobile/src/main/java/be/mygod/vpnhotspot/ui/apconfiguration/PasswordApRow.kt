@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -41,6 +41,7 @@ import be.mygod.vpnhotspot.ui.PreferenceRow
 import be.mygod.vpnhotspot.ui.TooltipIconButton
 import be.mygod.vpnhotspot.ui.annotatedStringResource
 import be.mygod.vpnhotspot.ui.rememberDialogFocusRequester
+import be.mygod.vpnhotspot.ui.theme.tonalOutlinedTextFieldColors
 
 @Composable
 fun PasswordApRow(state: ApConfigurationState) {
@@ -77,10 +78,10 @@ fun PasswordApRow(state: ApConfigurationState) {
                         .focusRequester(focusRequester)
                         .contentType(ContentType("wifiPassword") + ContentType.Password)
                         .semantics { contentDescription = title },
-                    inputTransformation = if (maxLength) InputTransformation.maxLength(63) else null,
+                    inputTransformation = if (maxLength) InputTransformation.maxLengthReject(63) else null,
                     isError = error != null,
                     shape = OutlinedTextFieldDefaults.roundedShape,
-                    colors = OutlinedTextFieldDefaults.tonalColors(),
+                    colors = tonalOutlinedTextFieldColors(),
                     supportingText = if (error != null || maxLength) {
                         {
                             Column {

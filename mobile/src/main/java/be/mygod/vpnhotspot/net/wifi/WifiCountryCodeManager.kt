@@ -59,13 +59,24 @@ object WifiCountryCodeManager {
     }
 
     suspend fun applyBeforeStart() {
-        val code = countryCode ?: return
-        try {
-            RootManager.use { it.execute(ForceWifiCountryCode(code)) }
-            isOverridden = true
-            Timber.i("Forced Wi-Fi country code to: $code")
-        } catch (e: Exception) {
-            Timber.w(e, "Failed to force Wi-Fi country code to $code")
+        val code = countryCode
+        if (code != null) {
+            try {
+                RootManager.use { it.execute(ForceWifiCountryCode(code)) }
+                isOverridden = true
+                Timber.i("Forced Wi-Fi country code to: $code")
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to force Wi-Fi country code to $code")
+            }
+        } else {
+            // System default: clear any forced country code from previous profile/session
+            try {
+                RootManager.use { it.execute(ForceWifiCountryCode(null)) }
+                isOverridden = false
+                Timber.i("Reset Wi-Fi country code override to system default")
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to reset forced Wi-Fi country code to system default")
+            }
         }
     }
 

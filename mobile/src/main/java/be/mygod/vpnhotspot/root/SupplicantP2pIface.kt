@@ -3,13 +3,14 @@ package be.mygod.vpnhotspot.root
 import android.hardware.wifi.supplicant.IfaceType
 import android.os.IHwBinder
 import android.os.IHwInterface
-import android.os.RemoteException
+import android.os.ServiceSpecificException
 import be.mygod.librootkotlinx.ParcelableThrowable
 import be.mygod.vpnhotspot.util.callSuper
 import be.mygod.vpnhotspot.util.matches
 import dalvik.system.PathClassLoader
 import java.io.File
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
@@ -89,13 +90,43 @@ object SupplicantP2pIface {
     private val setMacRandomization by lazy {
         iSupplicantP2pIface.getDeclaredMethod("setMacRandomization", Boolean::class.javaPrimitiveType)
     }
+    /**
+     * The generated no-argument `getService()` looks up the `default` instance without retrying, and the native
+     * lookup throws [NoSuchElementException] when hwservicemanager has no registered supplicant HIDL service, e.g.
+     * once the framework has terminated `wpa_supplicant` after tearing down its last client-mode interface.
+     * The framework's own P2P HIDL HAL treats that exception as the supplicant being unavailable.
+     *
+     * https://android.googlesource.com/platform/system/tools/hidl/+/android-10.0.0_r1/generateJava.cpp#97
+     * https://android.googlesource.com/platform/system/tools/hidl/+/android-10.0.0_r1/generateJava.cpp#122
+     * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/java/android/os/HwBinder.java#83
+     * https://android.googlesource.com/platform/system/libhidl/+/android-10.0.0_r1/transport/ServiceManagement.cpp#803
+     * https://android.googlesource.com/platform/system/hwservicemanager/+/android-10.0.0_r1/ServiceManager.cpp#269
+     * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/jni/android_os_HwBinder.cpp#328
+     * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/jni/android_os_HwParcel.cpp#93
+     * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/WifiNative.java#391
+     * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/SupplicantP2pIfaceHal.java#438
+     */
     private val getService by lazy { iSupplicant.getDeclaredMethod("getService") }
     private val name by lazy { classIfaceInfo.getDeclaredField("name") }
     private val type by lazy { classIfaceInfo.getDeclaredField("type") }
     private val code by lazy { classSupplicantStatus.getDeclaredField("code") }
     private val debugMessage by lazy { classSupplicantStatus.getDeclaredField("debugMessage") }
+    /**
+     * HIDL status codes share their values with the AIDL `SupplicantStatusCode`, so a failed status is thrown in the
+     * shape the AIDL backend reports it in, letting callers classify both backends alike. In particular,
+     * wpa_supplicant reports a failed group addition as `FAILURE_UNKNOWN` on both backends.
+     *
+     * https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-10.0.0_r1/wifi/supplicant/1.0/types.hal#21
+     * https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-10.0.0_r1/wifi/supplicant/1.0/types.hal#47
+     * https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-12.0.0_r1/wifi/supplicant/1.4/types.hal#84
+     * https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-13.0.0_r1/wifi/supplicant/aidl/aidl_api/android.hardware.wifi.supplicant/1/android/hardware/wifi/supplicant/SupplicantStatusCode.aidl#36
+     * https://android.googlesource.com/platform/external/wpa_supplicant_8/+/refs/tags/android-10.0.0_r1/wpa_supplicant/hidl/1.2/p2p_iface.cpp#1656
+     * https://android.googlesource.com/platform/external/wpa_supplicant_8/+/refs/tags/android-13.0.0_r1/wpa_supplicant/aidl/p2p_iface.cpp#1918
+     * https://android.googlesource.com/platform/external/wpa_supplicant_8/+/refs/tags/android-17.0.0_r1/wpa_supplicant/aidl/p2p_iface.cpp#1890
+     */
     private inline fun requireSuccess(status: Any?, operation: String) = code.getInt(status).let { code ->
-        if (code != 0) throw RemoteException("P2P supplicant HIDL $operation failed: $code (${debugMessage[status]})")
+        if (code != 0) throw ServiceSpecificException(code,
+            "P2P supplicant HIDL $operation failed: $code (${debugMessage[status]})")
     }
 
     /**
@@ -114,7 +145,13 @@ object SupplicantP2pIface {
      */
     fun addGroup(ssid: ByteArray, passphrase: String, frequency: Int, randomizeMac: Boolean):
             RepeaterCommands.MacRandomizationResult {
-        val supplicant = getService(null)
+        val supplicant = try {
+            getService(null)
+        } catch (e: InvocationTargetException) {
+            if (e.targetException !is NoSuchElementException) throw e
+            throw P2pInterfaceUnavailableException("P2P supplicant HIDL service unavailable")
+                .initCause(e.targetException)
+        }
         var ifaces: ArrayList<*>? = null
         listInterfaces(supplicant, Proxy.newProxyInstance(classLoader, arrayOf(listInterfacesCallback),
             object : InvocationHandler {

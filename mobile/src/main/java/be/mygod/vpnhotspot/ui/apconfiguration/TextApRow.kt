@@ -10,7 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +35,7 @@ import be.mygod.vpnhotspot.ui.DialogDismissButton
 import be.mygod.vpnhotspot.ui.PreferenceRow
 import be.mygod.vpnhotspot.ui.nonInteractiveVerticalScrollbar
 import be.mygod.vpnhotspot.ui.rememberDialogFocusRequester
+import be.mygod.vpnhotspot.ui.theme.tonalOutlinedTextFieldColors
 
 @Composable
 fun TextApRow(
@@ -85,7 +86,7 @@ fun TextApRow(
                             } else Modifier
                         )
                         .semantics { contentDescription = titleText },
-                    inputTransformation = maxLength?.let { InputTransformation.maxLength(it) },
+                    inputTransformation = maxLength?.let { InputTransformation.maxLengthReject(it) },
                     keyboardOptions = keyboardOptions,
                     lineLimits = if (multiline) TextFieldLineLimits.MultiLine(
                         minHeightInLines = minLines,
@@ -94,7 +95,7 @@ fun TextApRow(
                     scrollState = scrollState,
                     isError = error != null,
                     shape = OutlinedTextFieldDefaults.roundedShape,
-                    colors = OutlinedTextFieldDefaults.tonalColors(),
+                    colors = tonalOutlinedTextFieldColors(),
                     supportingText = if (error != null || maxLength != null) {
                         {
                             Column {

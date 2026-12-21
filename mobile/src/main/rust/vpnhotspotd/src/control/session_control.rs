@@ -1,3 +1,4 @@
+use std::future::pending;
 use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{remove_session_slot, SessionState, State};
 use crate::report;
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use vpnhotspotd::shared::model::SessionConfig;
 use vpnhotspotd::shared::proto::daemon;
 
@@ -80,6 +81,23 @@ pub(super) async fn run_session(
                 };
                 if handle_session_command(&mut session, command).await {
                     break;
+                }
+            }
+            event = async {
+                match session.as_mut() {
+                    Some(session) => session.next_event().await,
+                    None => pending().await,
+                }
+            } => {
+                if let Some(session) = session.as_mut() {
+                    match event {
+                        SessionEvent::LocalIpv6Changed(changed) => {
+                            session.refresh_local_ipv6(changed).await;
+                        }
+                        SessionEvent::ListenerClosed => {
+                            session.release_closed_listeners().await;
+                        }
+                    }
                 }
             }
             _ = cancel.cancelled(), if !waiting_for_clean_stop => {
@@ -176,7 +194,7 @@ async fn handle_session_command(session: &mut Option<Session>, command: SessionC
             false
         }
         SessionCommand::ReadCounters { reply } => {
-            if let Some(session) = session.as_ref() {
+            if let Some(session) = session.as_mut() {
                 let _ = reply.send(SessionCounterSnapshot {
                     config: session.config_snapshot().await,
                     counters: session.traffic_counters().await,

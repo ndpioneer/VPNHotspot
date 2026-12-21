@@ -223,13 +223,17 @@ android {
         sourceCompatibility(javaVersion)
         targetCompatibility(javaVersion)
     }
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     defaultConfig {
         applicationId = "be.mygod.vpnhotspot"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2015
-        versionName = "3.1.2"
+	versionCode = 2017
+        versionName = "3.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     splits {
@@ -249,12 +253,13 @@ android {
             isPseudoLocalesEnabled = true
         }
         release {
-            isShrinkResources = true
-            isMinifyEnabled = true
-            signingConfig = signingConfigs.getByName("debug")
+signingConfig = signingConfigs.getByName("debug")
+            // Enables R8 code optimization and resource shrinking; keep rules are in src/main/keepRules.
+            optimization {
+                enable = true
+            }
             // BuildGit already records the commit; AGP's VCS tag task fails when Git packs branch refs.
             vcsInfo.include = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     packaging.resources.excludes += listOf(
@@ -263,7 +268,6 @@ android {
     )
     lint.warning += "FullBackupContent"
     lint.warning += "UnsafeOptInUsageError"
-    sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")
 }
 val hiddenApiStubAnnotations = configurations.create("hiddenApiStubAnnotations")
 val compileHiddenApiStubs = tasks.register<JavaCompile>("compileHiddenApiStubs") {
@@ -283,26 +287,30 @@ val hiddenApiStubsJar = tasks.register<Jar>("hiddenApiStubsJar") {
 wire {
     kotlin {
         enumMode = "sealed_class"
+        oneofMode = "sealed_class"
         rpcRole = "none"
     }
+}
+androidComponents.beforeVariants { variant ->
+    variant.enableAndroidTest = false
 }
 androidComponents.onVariants { variant ->
     val variantTitle = variant.name.replaceFirstChar(Char::titlecase)
     val task = tasks.register<GenerateGitJavaTask>("generate${variantTitle}GitJava") {
         includeStatus.set(variant.buildType == "debug")
         outputDir.set(layout.buildDirectory.dir("generated/source/git/${variant.name}"))
-        repositoryDir.set(rootProject.layout.projectDirectory)
+        repositoryDir.set(isolated.rootProject.projectDirectory)
         outputs.upToDateWhen { false }
     }
     variant.sources.java?.addGeneratedSourceDirectory(task, GenerateGitJavaTask::outputDir)
     val supplicantAidlTask = tasks.register<GenerateSupplicantAidlJavaTask>("generate${variantTitle}SupplicantAidlJava") {
         minSdkVersion.set(android.defaultConfig.minSdk!!)
         supplicantAidlDir.set(
-            rootProject.layout.projectDirectory.dir(
+            isolated.rootProject.projectDirectory.dir(
                 "external/aosp/hardware/interfaces/wifi/supplicant/aidl/aidl_api/" +
                     "android.hardware.wifi.supplicant/5"))
         commonAidlDir.set(
-            rootProject.layout.projectDirectory.dir(
+            isolated.rootProject.projectDirectory.dir(
                 "external/aosp/hardware/interfaces/wifi/common/aidl/aidl_api/" +
                     "android.hardware.wifi.common/2"))
         aidlExecutable.set(androidComponents.sdkComponents.aidl.flatMap { it.executable })
@@ -322,8 +330,6 @@ androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(daemonTask, BuildDaemonNativeLibsTask::outputDir)
 }
 ksp {
-    arg("room.expandProjection", "true")
-    arg("room.incremental", "true")
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
@@ -371,7 +377,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.librootkotlinx)
     implementation(libs.lifecycle.runtime.compose)
-    implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigation.compose)
     implementation(libs.play.services.oss.licenses)
     implementation(libs.room.ktx)
@@ -382,9 +387,4 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     hiddenApiStubAnnotations(libs.annotation.jvm)
     testImplementation(libs.junit)
-    androidTestImplementation(platform(libs.compose.bom))
-    androidTestImplementation(libs.espresso.core)
-    androidTestImplementation(libs.junit.ktx)
-    androidTestImplementation(libs.room.testing)
-    androidTestImplementation(libs.test.runner)
 }

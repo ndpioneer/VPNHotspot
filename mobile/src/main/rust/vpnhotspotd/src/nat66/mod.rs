@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::future::pending;
-use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,8 +14,8 @@ use cidr::Ipv6Inet;
 use crate::{dns, netlink};
 use crate::{platform, report};
 use vpnhotspotd::shared::model::{
-    kernel_release_raw_ipv6_bind_rejection_is_unexpected, mac_string,
-    ClientIpv6NatPorts, Ipv6NatPorts, SessionConfig,
+kernel_release_raw_ipv6_bind_rejection_is_unexpected, mac_string, ClientIpv6NatPorts,
+    Ipv6NatPorts, SessionConfig, DAEMON_TPROXY_ADDRESS,
 };
 use vpnhotspotd::shared::nat66_counter::{
     Nat66CounterKey, Nat66CounterSource, Nat66Counters,
@@ -30,6 +29,9 @@ mod tcp;
 mod tproxy;
 mod udp;
 
+use crate::client_listener::{
+    needs_start, report_start_error, ClientListenerRuntime, ClientRuntime,
+};
 pub(crate) use icmp::Dispatcher as IcmpDispatcher;
 use udp::ReplySocketPool;
 
@@ -69,18 +71,11 @@ pub(crate) struct Runtime {
     counters: Nat66Counters,
     cleanup_prefixes: Vec<Ipv6Inet>,
     config_changed: Arc<Notify>,
+    /// Woken by a TCP or UDP listener loop that cancelled its own listener token after a terminal
+    /// error; the session owner then releases every listener runtime whose token is cancelled.
+    listener_closed: Arc<Notify>,
     ra_task: Option<JoinHandle<()>>,
     _icmp_registration: Option<icmp::Registration>,
-}
-
-struct ClientRuntime {
-    tcp: Option<ClientListenerRuntime>,
-    udp: Option<ClientListenerRuntime>,
-}
-
-struct ClientListenerRuntime {
-    port: u16,
-    stop: CancellationToken,
 }
 
 impl Runtime {
@@ -111,6 +106,7 @@ impl Runtime {
             counters: Nat66Counters::default(),
             cleanup_prefixes: Vec::new(),
             config_changed: config_changed.clone(),
+            listener_closed: Arc::new(Notify::new()),
             ra_task: None,
             _icmp_registration: None,
         };
@@ -125,43 +121,30 @@ impl Runtime {
         {
             return None;
         }
-        let icmp_registration = if config.ipv6_nat.is_some() {
+let icmp_registration = if config.ipv6_nat.is_some() {
             match runtime
                 .resources
                 .icmp
-                .register(
-                    config,
-                    shared.clone(),
-                    runtime.counters.clone(),
-                    netlink,
-                )
+                .register(config, shared.clone(), runtime.counters.clone(), netlink)
                 .await
             {
                 Ok(registration) => Some(registration),
+                Err(e) if netlink::is_missing_link(&e) => None,
                 Err(e) => {
                     let kernel_release = platform::kernel_release().ok();
                     if e.raw_os_error() != Some(libc::EADDRNOTAVAIL)
-                        || kernel_release.as_deref().and_then(
-                            kernel_release_raw_ipv6_bind_rejection_is_unexpected,
-                        ) == Some(true)
+                        || kernel_release
+                            .as_deref()
+                            .and_then(kernel_release_raw_ipv6_bind_rejection_is_unexpected)
+                            == Some(true)
                     {
-                        let mut details = vec![(
-                            "downstream".to_owned(),
-                            config.downstream.clone(),
-                        )];
+                        let mut details = vec![("downstream".to_owned(), config.downstream.clone())];
                         if let Some(kernel_release) = kernel_release {
-                            details.push((
-                                "kernel_release".to_owned(),
-                                kernel_release,
-                            ));
+                            details.push(("kernel_release".to_owned(), kernel_release));
                         }
                         report::report_for(
                             Some(call_id),
-                            daemon_io_error_report_with_details(
-                                "nat66.icmp_start",
-                                e,
-                                details,
-                            ),
+                            daemon_io_error_report_with_details("nat66.icmp_start", e, details),
                         );
                     }
                     None
@@ -172,31 +155,31 @@ impl Runtime {
         };
         runtime.ports.icmp_echo = icmp_registration.is_some();
         runtime._icmp_registration = icmp_registration;
-        runtime.ra_task =
-            match netlink::EventConnection::new(&[MulticastGroup::Ipv6Ifaddr])
-                .and_then(|events| {
-                    ra::spawn_loop(
-                        shared.clone(),
-                        config_changed.clone(),
-                        events,
-                        netlink::RequestConnection::new()?,
-                        runtime.stop.clone(),
-                        config,
-                    )
-                }) {
-                Ok(task) => Some(task),
-                Err(e) => {
-                    report::report_for(
-                        Some(call_id),
-                        daemon_io_error_report_with_details(
-                            "nat66.ra_start",
-                            e,
-                            [("downstream", config.downstream.clone())],
-                        ),
-                    );
-                    None
-                }
-            };
+runtime.ra_task = match netlink::EventConnection::new(&[MulticastGroup::Ipv6Ifaddr])
+            .and_then(|events| {
+                ra::spawn_loop(
+                    shared.clone(),
+                    config_changed.clone(),
+                    events,
+                    netlink::RequestConnection::new()?,
+                    runtime.stop.clone(),
+                    config,
+                )
+            }) {
+            Ok(task) => Some(task),
+            Err(e) if netlink::is_missing_link(&e) => None,
+            Err(e) => {
+                report::report_for(
+                    Some(call_id),
+                    daemon_io_error_report_with_details(
+                        "nat66.ra_start",
+                        e,
+                        [("downstream", config.downstream.clone())],
+                    ),
+                );
+                None
+            }
+        };
         Some(runtime)
     }
 
@@ -218,14 +201,9 @@ impl Runtime {
             }
         });
         for mac in next_macs {
-            let needs_tcp = self
-                .clients
-                .get(&mac)
-                .is_none_or(|client| client.tcp.is_none());
-            let needs_udp = self
-                .clients
-                .get(&mac)
-                .is_none_or(|client| client.udp.is_none());
+            let client = self.clients.get(&mac);
+            let needs_tcp = needs_start(client.and_then(|client| client.tcp.as_ref()));
+            let needs_udp = needs_start(client.and_then(|client| client.udp.as_ref()));
             let tcp = if needs_tcp {
                 self.start_tcp(config, mac)
             } else {
@@ -260,7 +238,12 @@ impl Runtime {
                     client_macs.push(client.mac);
                     self.clients
                         .get(&client.mac)
-                        .and_then(|runtime| runtime.ports(client.mac))
+                        .and_then(ClientRuntime::ports)
+                        .map(|(tcp, udp)| ClientIpv6NatPorts {
+                            mac: client.mac,
+                            tcp,
+                            udp,
+                        })
                 }
             })
             .collect();
@@ -298,34 +281,58 @@ impl Runtime {
         });
     }
 
-    fn start_tcp(
-        &self,
-        config: &SessionConfig,
-        mac: [u8; 6],
-    ) -> Option<ClientListenerRuntime> {
+pub(crate) async fn listener_closed(&self) {
+        self.listener_closed.notified().await;
+    }
+
+    /// Applies `ClientRuntime::release_closed` to every client and drops the released ports.
+    /// Returns whether any listener was released.
+    pub(crate) fn release_closed_listeners(&mut self) -> bool {
+        let mut released = false;
+        self.clients.retain(|mac, client| {
+            if client.release_closed() {
+                released = true;
+                if let Some(ports) = self
+                    .ports
+                    .clients
+                    .iter_mut()
+                    .find(|ports| ports.mac == *mac)
+                {
+                    ports.tcp = ports.tcp.filter(|_| client.tcp.is_some());
+                    ports.udp = ports.udp.filter(|_| client.udp.is_some());
+                }
+            }
+            client.tcp.is_some() || client.udp.is_some()
+        });
+        self.ports
+            .clients
+            .retain(|ports| ports.tcp.is_some() || ports.udp.is_some());
+        released
+    }
+
+    fn start_tcp(&self, config: &SessionConfig, mac: [u8; 6]) -> Option<ClientListenerRuntime> {
         let stop = self.stop.child_token();
-        match tproxy::create_tcp_listener(config.reply_mark).and_then(
-            |listener| {
-                let port = listener.local_addr()?.port();
-                tcp::spawn_loop(
-                    listener,
-                    self.shared.clone(),
-                    stop.clone(),
-                    self.counters.clone(),
-                    self.dns.clone(),
-                    mac,
-                )?;
-                Ok(port)
-            },
-        ) {
+        match tproxy::create_tcp_listener(config.reply_mark).and_then(|listener| {
+            let port = listener.local_addr()?.port();
+            tcp::spawn_loop(
+                self,
+                listener,
+                port,
+                config.downstream.clone(),
+                stop.clone(),
+                mac,
+            )?;
+            Ok(port)
+        }) {
             Ok(port) => Some(ClientListenerRuntime { port, stop }),
             Err(e) => {
                 stop.cancel();
-                report_client_start_error(
+                report_start_error(
                     self.call_id,
                     "nat66.tcp_start",
                     e,
                     &config.downstream,
+                    DAEMON_TPROXY_ADDRESS.into(),
                     mac,
                 );
                 None
@@ -339,29 +346,20 @@ impl Runtime {
         mac: [u8; 6],
     ) -> Option<ClientListenerRuntime> {
         let stop = self.stop.child_token();
-        match tproxy::create_udp_listener(config.reply_mark).and_then(
-            |listener| {
-                let port = listener.local_addr()?.port();
-                udp::spawn_loop(
-                    listener,
-                    self.shared.clone(),
-                    stop.clone(),
-                    self.resources.clone(),
-                    self.counters.clone(),
-                    self.dns.clone(),
-                    mac,
-                )?;
-                Ok(port)
-            },
-        ) {
+match tproxy::create_udp_listener(config.reply_mark).and_then(|listener| {
+            let port = listener.local_addr()?.port();
+            udp::spawn_loop(self, listener, stop.clone(), mac)?;
+            Ok(port)
+        }) {
             Ok(port) => Some(ClientListenerRuntime { port, stop }),
             Err(e) => {
                 stop.cancel();
-                report_client_start_error(
+                report_start_error(
                     self.call_id,
                     "nat66.udp_start",
                     e,
                     &config.downstream,
+                    DAEMON_TPROXY_ADDRESS.into(),
                     mac,
                 );
                 None
@@ -411,6 +409,12 @@ impl Runtime {
 
     pub(crate) fn notify_config_changed(&self) {
         self.config_changed.notify_one();
+    }
+
+    /// The runtime's counter store, which TCP, UDP, and ICMPv6 flows keep updating through
+    /// clones, so a holder can read final counters after the runtime stops.
+    pub(crate) fn counter_store(&self) -> Nat66Counters {
+        self.counters.clone()
     }
 
     pub(crate) async fn traffic_counters(&self) -> Vec<daemon::TrafficCounter> {
@@ -493,43 +497,3 @@ impl Runtime {
     }
 }
 
-impl ClientRuntime {
-    fn ports(&self, mac: [u8; 6]) -> Option<ClientIpv6NatPorts> {
-        let tcp = self.tcp.as_ref().map(|runtime| runtime.port);
-        let udp = self.udp.as_ref().map(|runtime| runtime.port);
-        if tcp.is_some() || udp.is_some() {
-            Some(ClientIpv6NatPorts { mac, tcp, udp })
-        } else {
-            None
-        }
-    }
-
-    fn cancel(&self) {
-        if let Some(runtime) = self.tcp.as_ref() {
-            runtime.stop.cancel();
-        }
-        if let Some(runtime) = self.udp.as_ref() {
-            runtime.stop.cancel();
-        }
-    }
-}
-
-fn report_client_start_error(
-    call_id: u64,
-    context: &str,
-    error: io::Error,
-    downstream: &str,
-    mac: [u8; 6],
-) {
-    report::report_for(
-        Some(call_id),
-        daemon_io_error_report_with_details(
-            context,
-            error,
-            [
-                ("downstream", downstream.to_owned()),
-                ("mac", mac_string(&mac)),
-            ],
-        ),
-    );
-}

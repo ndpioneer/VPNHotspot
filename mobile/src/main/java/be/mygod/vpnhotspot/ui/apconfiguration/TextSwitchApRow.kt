@@ -11,7 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +41,7 @@ import be.mygod.vpnhotspot.ui.PreferenceSwitch
 import be.mygod.vpnhotspot.ui.nonInteractiveVerticalScrollbar
 import be.mygod.vpnhotspot.ui.rememberDialogFocusRequester
 import be.mygod.vpnhotspot.ui.rememberPreferenceSplitFocusModifiers
+import be.mygod.vpnhotspot.ui.theme.tonalOutlinedTextFieldColors
 
 @Composable
 fun TextSwitchApRow(
@@ -133,7 +134,7 @@ fun TextSwitchApRow(
                                 } else Modifier
                             ),
                         enabled = fieldEnabled,
-                        inputTransformation = maxLength?.let { InputTransformation.maxLength(it) },
+                        inputTransformation = maxLength?.let { InputTransformation.maxLengthReject(it) },
                         labelPosition = TextFieldLabelPosition.Inside(),
                         label = { Text(stringResource(valueTitle)) },
                         keyboardOptions = keyboardOptions,
@@ -145,7 +146,7 @@ fun TextSwitchApRow(
                         scrollState = scrollState,
                         isError = fieldEnabled && error != null,
                         shape = OutlinedTextFieldDefaults.roundedShape,
-                        colors = OutlinedTextFieldDefaults.tonalColors(),
+                        colors = tonalOutlinedTextFieldColors(),
                         suffix = suffix?.let { { Text(it) } },
                         supportingText = if ((fieldEnabled && error != null) || maxLength != null) {
                             {

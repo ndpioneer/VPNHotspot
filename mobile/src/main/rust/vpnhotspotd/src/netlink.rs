@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::IpAddr;
+use std::pin::pin;
 
 use futures_channel::mpsc::UnboundedReceiver;
-use futures_util::{pin_mut, StreamExt, TryStreamExt};
+use futures_util::{StreamExt, TryStreamExt};
 use rtnetlink::{
     packet_core::{NetlinkMessage, NetlinkPayload},
     packet_route::{
@@ -12,7 +13,7 @@ use rtnetlink::{
         neighbour::NeighbourMessage,
         route::RouteMessage,
         rule::RuleMessage,
-        RouteNetlinkMessage,
+        AddressFamily, RouteNetlinkMessage,
     },
     sys::SocketAddr,
     IpVersion, MulticastGroup,
@@ -28,9 +29,13 @@ pub(crate) struct RequestConnection {
 impl RequestConnection {
     pub(crate) fn new() -> io::Result<Self> {
         let (connection, inner, _) = rtnetlink::new_connection()?;
+        // The task's own handle keeps the request channel open, so only a socket closure ends the
+        // connection; an owner drop is handled by abort() in Drop.
+        let handle = inner.clone();
         Ok(Self {
             inner,
             task: tokio::spawn(async move {
+                let _handle = handle;
                 connection.await;
                 crate::report::message(
                     "netlink.request_connection",
@@ -53,6 +58,12 @@ impl RequestConnection {
             .try_collect()
             .await
             .map_err(to_io_error)
+    }
+
+    pub(crate) async fn dump_ipv6_addresses(&mut self) -> io::Result<Vec<AddressMessage>> {
+        let mut request = self.inner.address().get();
+        request.message_mut().header.family = AddressFamily::Inet6;
+        request.execute().try_collect().await.map_err(to_io_error)
     }
 
     pub(crate) async fn dump_neighbours(&mut self) -> io::Result<Vec<NeighbourMessage>> {
@@ -154,6 +165,14 @@ impl Drop for RequestConnection {
     }
 }
 
+pub(crate) enum Event {
+    Message(RouteNetlinkMessage),
+    /// The kernel dropped notifications because the socket receive buffer filled (`ENOBUFS`,
+    /// surfaced by netlink-proto as `NLMSG_OVERRUN`), so state built from earlier events must be
+    /// rebuilt from a fresh dump.
+    Overrun,
+}
+
 pub(crate) struct EventConnection {
     messages: UnboundedReceiver<(NetlinkMessage<RouteNetlinkMessage>, SocketAddr)>,
     task: JoinHandle<()>,
@@ -168,10 +187,12 @@ impl EventConnection {
         })
     }
 
-    pub(crate) async fn next(&mut self) -> io::Result<RouteNetlinkMessage> {
+    pub(crate) async fn next(&mut self) -> io::Result<Event> {
         while let Some((message, _)) = self.messages.next().await {
-            if let NetlinkPayload::InnerMessage(message) = message.payload {
-                return Ok(message);
+            match message.payload {
+                NetlinkPayload::InnerMessage(message) => return Ok(Event::Message(message)),
+                NetlinkPayload::Overrun(_) => return Ok(Event::Overrun),
+                _ => {}
             }
         }
         Err(io::Error::new(
@@ -195,7 +216,7 @@ pub(crate) async fn link_index(handle: &mut RequestConnection, name: &str) -> io
         .get()
         .match_name(name.to_owned())
         .execute();
-    pin_mut!(links);
+    let mut links = pin!(links);
     if let Some(link) = links.try_next().await.map_err(to_io_error)? {
         Ok(link.header.index)
     } else {
@@ -214,7 +235,7 @@ pub(crate) async fn link_mtu(handle: &mut RequestConnection, name: &str) -> io::
         .get()
         .match_name(name.to_owned())
         .execute();
-    pin_mut!(links);
+    let mut links = pin!(links);
     if let Some(link) = links.try_next().await.map_err(to_io_error)? {
         link.attributes
             .into_iter()
@@ -241,7 +262,7 @@ pub(crate) async fn link_mtu(handle: &mut RequestConnection, name: &str) -> io::
 
 pub(crate) async fn link_name(handle: &mut RequestConnection, index: u32) -> io::Result<String> {
     let links = handle.inner.link().get().match_index(index).execute();
-    pin_mut!(links);
+    let mut links = pin!(links);
     if let Some(link) = links.try_next().await.map_err(to_io_error)? {
         link_name_from_message(link).ok_or_else(|| {
             io::Error::new(

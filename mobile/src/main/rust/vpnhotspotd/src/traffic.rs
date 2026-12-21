@@ -153,6 +153,7 @@ pub(crate) async fn read_counters(
                     sent_bytes: c.sent_bytes,
                     received_packets: c.received_packets,
                     received_bytes: c.received_bytes,
+                    generation: 0,
                 });
             }
         }

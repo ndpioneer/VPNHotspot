@@ -24,7 +24,8 @@ bookkeeping:
 - one NAT66 ICMP dispatcher shared by NAT66 sessions and bound to the
   app-owned NFQUEUE number `30000`;
 - one NAT66 UDP reply-socket registry shared by all MAC listeners and sessions,
-  using the process's immutable daemon reply mark;
+  using the process's immutable daemon reply mark, including the raw reply
+  fallback socket while any reply source needs it;
 - a session map keyed by the start-session call ID;
 - one process-wide upstream-interface aggregate for optional IPsec probes;
 - one optional neighbour monitor;
@@ -33,6 +34,13 @@ bookkeeping:
 Each notification consumer owns a multicast-only rtnetlink connection and a
 separate request connection where needed. Session routing retains its request
 connection for the session lifetime; one-shot commands open their own.
+
+When the kernel drops notifications because an event socket's receive buffer is
+full, the receive fails with `ENOBUFS` and netlink-proto delivers a synthetic
+`NLMSG_OVERRUN`. Consumers treat it as a change of unknown scope, because the lost
+notifications are gone. The downstream IPv4 wait, the RA loop, and routing's
+phone-address following already re-query on any event, and the neighbour
+monitor sends a replacing snapshot (see below).
 
 The daemon does not listen for arbitrary clients. The app-side controller owns
 the listening socket and accepts only a peer whose Unix socket credentials have
@@ -90,6 +98,7 @@ constructs the session in this order:
 
 1. Open a temporary link/IPv4 event connection and the request connection that
    will ultimately belong to routing, then wait for a downstream IPv4 address.
+   If the downstream holds more than one IPv4 address, the start fails at once with the terminal `downstream.ipv4` error listing them in its `addresses` detail, rather than guessing which address serves clients or waiting for one to go away.
 2. Start the DNS runtime bound to that downstream IPv4 address. TCP and UDP
    listener setup is staged per MAC and protocol as independent best-effort
    capabilities.
@@ -103,7 +112,13 @@ constructs the session in this order:
 4. Transfer the startup request connection into routing beside its applied
    mutation ledger and reconcile the staged DNS and NAT66 capabilities. Routing
    applies each mutation best effort and reports setup failures without rolling
-   back unrelated successful mutations.
+   back unrelated successful mutations. When the config requests NAT66, routing
+   first subscribes to IPv6-address notifications and dumps the phone's
+   addresses for its
+   [phone address returns](routing.md#nat66-phone-address-returns). Either
+   failure is a structured nonfatal. A failed subscription leaves those returns
+   out; a failed dump starts from an empty set that the next notification
+   refills.
 5. Publish only capabilities whose daemon resource and routing rule both
    committed. Staged per-MAC resources whose routing rules failed are cancelled
    before the ACK. If clients are present and routing commits no NAT66 TCP or
@@ -114,13 +129,10 @@ Downstream IPv4 discovery is still required before a session can be established.
 After that point, DNS, NAT66, and routing setup failures remove only the
 affected MAC/protocol capability or mutation from the best-effort setup result.
 
-After the session is installed, Rust publishes a session-control handle and
-sends an event ACK. Read, replace, and stop operations enqueue commands through
-that handle; the start-session task owns the session runtime and processes those
-commands in order. When cancelled normally, it removes the control handle from
-the slot, drains already queued commands, stops the session runtimes, removes the
-session from daemon state, and releases any same-downstream start waiting behind
-that teardown.
+After the session is installed, Rust publishes a session-control handle and sends an event ACK.
+Read, replace, and stop operations enqueue commands through that handle; the start-session task owns the session runtime and processes those commands in order.
+The same task also wakes when a DNS or NAT66 listener loop ends on a terminal error, and it releases that listener and reconciles routing in the same order as commands (see [DNS](dns.md) and [NAT66](nat66.md#tcp)).
+When cancelled normally, it removes the control handle from the slot, drains already queued commands, stops the session runtimes, removes the session from daemon state, and releases any same-downstream start waiting behind that teardown.
 
 After the ACK, the daemon updates process-wide IPsec tracking for each active
 session's upstream interface names and upstream generation. The tracked upstream
@@ -146,6 +158,9 @@ downstream interface is immutable; replacing it is rejected because routing and
 session ownership are keyed to that interface. Replacement is ordered through
 the session-control command loop, so it cannot interleave with traffic-counter
 reads or session stop. It reuses routing's session-owned request connection.
+The same loop also waits for routing's IPv6-address notifications and refreshes
+the phone address returns between commands, so a refresh never interleaves with
+replacement or stop either.
 
 Inside that ordered replacement, the session holds its config mutex as a commit
 gate for DNS and NAT66 readers:
@@ -162,9 +177,25 @@ the matching interception state.
 
 Client changes are MAC-scoped. Replacement stages DNS and NAT66 resources for
 new MAC/protocol capabilities, reconciles routing, publishes only committed
-capabilities, and cancels removed or uncommitted per-MAC resources. Before a MAC
-or counter source is removed, the session exposes its final daemon-owned
-counters through the next traffic-counter read.
+capabilities, and cancels removed or uncommitted per-MAC resources. When a MAC
+or counter source is removed, the session keeps its daemon-owned counters under
+that source's counter generation until a traffic-counter read finds the source
+inactive, as long as the store holding them survives. That read reports them as
+final and ends the generation, and a MAC or capability that counts again after
+it does so under a new generation. A source removed and recreated before the
+next read is still active at that read, so its generation continues; see
+[`traffic.md`](traffic.md#counter-generations).
+
+The NAT66 store does not survive a replacement that stops NAT66 because routing
+committed no NAT66 TCP/UDP capability for the next non-empty client set. That
+happens when the replacement removes the last client with a committed NAT66
+TCP/UDP capability while the remaining clients still have none. The stopped
+store takes its unread counts with it: the removed clients' final NAT66
+counters, and the ICMP Echo counts of remaining clients that never had a
+committed listener. Kotlin reads counters before every replacement that removes
+a client, so the loss is what NAT66 counted between Kotlin's read before the
+replacement and the daemon applying it. Those are separate steps, including the
+replacement's IPC round trip, and nothing bounds the interval between them.
 
 When the next client set is empty, replacement publishes no NAT66 routing
 capabilities. Existing NAT66 runtime state may stay alive only to preserve
@@ -196,7 +227,7 @@ per-listener DNS anchors release their reply-socket leases during this teardown.
 An overlapping detached DNS task retains its own lease, so session stop or
 replacement cannot close its reply socket prematurely. The process-wide
 registry removes and closes an exact source bind when its last lease is
-released.
+released, and closes the raw reply fallback socket when no source uses it.
 
 When the control connection closes, the daemon cancels active calls, waits for
 call tasks, stops the neighbour monitor, stops all sessions without extra
@@ -231,3 +262,46 @@ multicast-only neighbour/link event connection plus a separate request
 connection, sends an initial neighbour dump and bridge topology snapshot, then
 streams deltas until cancellation. Stopping drops both connections. Link events
 refresh bridge topology only when it changes.
+
+The monitor drops neighbour entries in `NUD_NOARP` state or with interface index 0 before resolving their interface name, in both the dump and the event path, so they never cost a lookup or produce a report.
+A dump names the remaining entries from a link dump read just before the neighbour dump, and an index missing from that map becomes `if<N>` without a report.
+Each remaining event entry has its interface name resolved with a link request on the request connection.
+A missing link falls back to `if<N>`, and any other lookup failure reports a structured nonfatal (`neighbour.link_name`, with the ifindex) and uses the same fallback.
+An empty `NDA_LLADDR`, which the kernel sends for a valid entry on a device without hardware addresses, is treated as no hardware address without a report, while any other length except 6 bytes still reports a structured nonfatal (`neighbour.lladdr`).
+
+The initial dump is sent with `replace_neighbours` set, so the app replaces its
+neighbour map rather than merging into it. After an event overrun the monitor
+sends another full dump and topology snapshot the same way. Without it, a lost
+delete would leave a stale client in the app. The kernel reports `ENOBUFS`
+before notifications that were already queued on the socket, and those predate
+the new dump, so the monitor drops them with the old socket when it switches to
+a new subscription. The new subscription is opened before the dump, so
+notifications raised during the dump are applied after it. Each one carries the
+full state of its entry, so the map converges.
+
+Overrun recovery commits the replacement subscription and the new dump
+together: the monitor opens the subscription first, reads the dump, and only
+when both succeed sends the replacing snapshot and drops the old socket. If
+either step fails, for example on `EMFILE`, it keeps the old subscription,
+reports one structured nonfatal (`neighbour.resync`) for that failure, keeps
+streaming deltas, and retries the resync after each following event until one
+succeeds. Until then a delete lost in the overrun can stay stale. A failed
+resync does not end the monitor call, because the app does not restart a
+monitor that ended while routing still depends on it. Losing the controller
+still ends the call.
+
+The event stream can also end, which an overrun never does.
+netlink-proto ends it and closes the socket on any receive error other than `ENOBUFS`, after delivering the notifications it already read.
+On this listen-only socket such an error can only be one the kernel set on every listener of a group after failing to build a notification for it, such as `EMSGSIZE` or `ENOMEM`, so notifications were lost as in an overrun.
+The same failure with `ENOBUFS` arrives as an overrun.
+The kernel returns the error before notifications still queued on the socket, which close with it, so the monitor runs the same staged resync: it opens a new subscription, reads the dump, and sends the replacing snapshot.
+A stream end that recovers this way reports nothing, like a recovered overrun.
+
+Unlike after an overrun, no old subscription is left to keep feeding deltas or to deliver the event a retry would wait for.
+If opening the new subscription or reading the dump fails, the monitor ends the call with a terminal error instead of keeping a view that can only go stale.
+Its context names the failed step: `neighbour.events.resubscribe` for the subscription and `neighbour.resync` for the dump.
+The app reports that error once and still does not restart the monitor.
+
+A new socket starts without a pending error, and neither opening it nor reading the dump raises a neighbour or link notification.
+A new subscription's stream therefore ends again only after the kernel fails another notification.
+The monitor resyncs once for each such end, with no cap, backoff, or timer, because each end is a lost notification the app would otherwise miss, and each resync costs one dump, as after an overrun.

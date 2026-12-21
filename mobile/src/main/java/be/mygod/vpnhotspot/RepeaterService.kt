@@ -49,11 +49,13 @@ import be.mygod.vpnhotspot.util.TileServiceDismissHandle
 import be.mygod.vpnhotspot.util.UnblockCentral
 import be.mygod.vpnhotspot.util.broadcastReceiver
 import be.mygod.vpnhotspot.util.ensureReceiverUnregistered
+import be.mygod.vpnhotspot.util.findCause
 import be.mygod.vpnhotspot.util.getRootCause
 import be.mygod.vpnhotspot.util.intentFilter
 import be.mygod.vpnhotspot.util.readableMessage
 import be.mygod.vpnhotspot.widget.SmartSnackbar
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +70,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -195,6 +198,8 @@ class RepeaterService : Service(), CoroutineScope {
             val service = service ?: return null
             return service.p2pManager.requestDeviceAddress(service.channel ?: return null) ?: try {
                 RootManager.use { it.execute(RepeaterCommands.RequestDeviceAddress()) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.d(e)
                 null
@@ -234,6 +239,8 @@ class RepeaterService : Service(), CoroutineScope {
                     @Suppress("UNCHECKED_CAST")
                     server.execute(RepeaterCommands.RequestPersistentGroupInfo()).value as List<WifiP2pGroup>
                 }.pick()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.w(e)
                 null
@@ -257,7 +264,7 @@ class RepeaterService : Service(), CoroutineScope {
             }
         }
 
-        fun shutdown() = service?.session?.cancel()
+        fun shutdown() = service?.stop()
     }
 
     @Parcelize
@@ -285,10 +292,26 @@ class RepeaterService : Service(), CoroutineScope {
      * The job owning the current repeater lifespan, or `null` when idle: the single source of truth for the service's
      * lifecycle. It is created, replaced and cleared only on the main thread; a lifespan winds the
      * service down only while it is still the job [session] points at, so whether [session] still refers
-     * to it doubles as the "is a restart pending" signal — no separate flag is needed.
+     * to it doubles as the "is a restart pending" signal — no separate flag is needed. A job not cancelled is [live],
+     * even while still waiting behind its predecessor; a cancelled one is ending, its intent already withdrawn by
+     * [stop], and is kept only for a successor to join.
      */
     private var session: Job? = null
+    /** Whether [session] is live rather than ending: [active] publishes exactly this. */
+    private val live get() = session?.isCancelled == false
     private var destroyed = false
+    private var lastStartId = 0
+    /**
+     * The boot-starter deletion [stop] launched last. Settling waits for it, so that the service is not let go while
+     * the persisted starter could still bring back what the user stopped.
+     */
+    private var bootStarterDeletion: Job? = null
+    /**
+     * A teardown's removal of its group, which losing the P2P channel it goes through cancels: no answer can arrive
+     * over a lost channel, its pending listeners included. Destroying the service only abandons its wait for the group
+     * to go away, never the removal command.
+     */
+    private var groupRemoval: Job? = null
 
     private fun updateGroup(value: WifiP2pGroup?) {
         group.value = value
@@ -318,7 +341,8 @@ class RepeaterService : Service(), CoroutineScope {
             val ref = WeakReference(this)
             channel = p2pManager.initialize(app, Looper.getMainLooper()) {
                 ref.get()?.apply {
-                    session?.cancel()
+                    stop()
+                    groupRemoval?.cancel()
                     initializeChannel()
                 }
             }
@@ -331,19 +355,34 @@ class RepeaterService : Service(), CoroutineScope {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         launch { BootReceiver.startIfEnabled() }
-        if (channel == null) return START_NOT_STICKY.also { stopSelf() }
-        if (destroyed || session?.isActive == true) return START_NOT_STICKY
-        // claim the foreground slot synchronously: startForegroundService requires startForeground() promptly, and a
-        // previous lifespan may still be tearing down. Re-show the current group so a duplicate start — which
-        // startSession() coalesces — doesn't blank the active interface/client count from the shared notification
-        // until the next P2P broadcast. startSession() then launches (or coalesces into) the lifespan.
+        lastStartId = startId
+        // ActivityThread forgets a service before its onDestroy and delivers no start to one it forgot, so this only
+        // keeps a destroyed service from posting the shared notification again, which would outlive it
+        // https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/java/android/app/ActivityThread.java#4078
+        // https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/core/java/android/app/ActivityThread.java#4112
+        // https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityThread.java#5804
+        // https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityThread.java#5840
+        if (destroyed) return START_NOT_STICKY
+        // claim the foreground slot synchronously, before any other return: startForegroundService requires
+        // startForeground() promptly, even from a start that stops right away, and a previous lifespan may still be
+        // tearing down. Re-show the current group so a duplicate start — which the live check below coalesces —
+        // doesn't blank the active interface/client count from the shared notification until the next P2P broadcast.
+        // A start that gets past both checks then launches the lifespan.
         showNotification(group.value)
+        if (channel == null) {
+            dismissIfApplicable()
+            SmartSnackbar.make(R.string.repeater_failure_disconnected).show()
+            // give the slot back right away, as stopSelf() leaves the service up while it is still bound
+            ServiceNotification.stopForeground(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (live) return START_NOT_STICKY
         val predecessor = session
         val job = launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext.job
             try {
                 predecessor?.join()
-                active.value = true
                 channel?.let { runLifespan(it) }
             } catch (_: CancellationException) {
                 // a stop, possibly while still waiting behind the barrier: unwind into settle below
@@ -358,32 +397,61 @@ class RepeaterService : Service(), CoroutineScope {
                 dismissIfApplicable()
                 Timber.w(e)
                 SmartSnackbar.make(e.readableMessage).show()
-            }
-            withContext(NonCancellable) {
-                // wind down only after the predecessor has fully torn down: the cancellable barrier above may have been
-                // aborted mid-wait, so re-join here (a no-op once already joined) to keep the Wi-Fi P2P interface
-                // single-owner across a cancelled restart, and so a successor that joins us inherits that ordering
-                predecessor?.join()
-                if (session !== self) return@withContext
-                if (!destroyed) {
-                    BootReceiver.delete<RepeaterService>()
+            } finally {
+                // a lifespan that never got to run withdraws its intent here (a no-op once already ending)
+                stop(self)
+                withContext(NonCancellable) {
+                    // wind down only after the predecessor has fully torn down: the cancellable barrier above may have
+                    // been aborted mid-wait, so re-join here (a no-op once already joined) to keep the Wi-Fi P2P
+                    // interface single-owner across a cancelled restart, and so a successor that joins us inherits
+                    // that ordering
+                    predecessor?.join()
                     if (session !== self) return@withContext
+                    // still the session while waiting, so a start meanwhile becomes a successor that takes over
+                    bootStarterDeletion?.join()
+                    if (session !== self) return@withContext
+                    session = null
+                    updateGroup(null)
+                    active.value = false
+                    // stopping by the latest start ID keeps a start Android has accepted but not delivered yet from
+                    // being torn down with us, and that start keeps the foreground slot rather than claiming it anew
+                    if (destroyed || stopSelfResult(lastStartId)) {
+                        ServiceNotification.stopForeground(this@RepeaterService)
+                        if (destroyed) try {
+                            channel?.close()
+                        } finally {
+                            channel = null
+                            this@RepeaterService.cancel()
+                        }
+                    }
                 }
-                session = null
-                updateGroup(null)
-                ServiceNotification.stopForeground(this@RepeaterService)
-                active.value = false
-                if (destroyed) try {
-                    channel?.close()
-                } finally {
-                    channel = null
-                    this@RepeaterService.cancel()
-                } else stopSelf()
             }
         }
         session = job
+        active.value = true
         job.start()
         return START_NOT_STICKY
+    }
+
+    /**
+     * Stop [lifespan] if it is still the live session, withdrawing its intent before any of its teardown can suspend.
+     * Cancelling it marks it ending, so [active] reports off at once and a start from here on is a successor that joins
+     * the teardown rather than a duplicate; the boot starter goes, as no successor exists yet to want it. A lifespan
+     * reports its own end through this as well, which does nothing once a stop or a successor has taken over.
+     */
+    private fun stop(lifespan: Job? = session) {
+        if (lifespan == null || lifespan !== session || lifespan.isCancelled) return
+        active.value = false
+        // Withdraw the active P2P interface before framework teardown starts. Group removal can outlive this
+        // service's foreground detach, and the shared notification otherwise keeps rendering the last group.
+        updateGroup(null)
+        // an update of the foreground slot this session claimed, never a start Android could refuse in the background
+        ServiceNotification.startForeground(this, isStart = false)
+        // detached from the service scope, which onDestroy may end right after this lifespan settles
+        bootStarterDeletion = launch(NonCancellable) { BootReceiver.delete<RepeaterService>() }
+        // Cancel last: on the main thread, Dispatchers.Main.immediate can resume the lifespan inside cancel(), running
+        // its teardown, even its settle, before this returns.
+        lifespan.cancel()
     }
 
     /**
@@ -392,22 +460,23 @@ class RepeaterService : Service(), CoroutineScope {
      * separate starting state or startup timeout is needed. Exactly one runs at a time — the barrier
      * serializes lifespans — so it can own the Wi-Fi P2P interface outright without any locking of its own.
      */
-    private suspend fun runLifespan(channel: WifiP2pManager.Channel) = try {
-        val existing = p2pManager.requestGroupInfo(channel)
-        val initialGroup = when {
-            existing == null -> createGroup(channel)
-            existing.isGroupOwner -> existing
-            else -> {   // a stale non-owner group holds the interface; drop it before creating ours
-                Timber.i("Removing old group ($existing)")
-                p2pManager.removeGroup(channel)?.let {
-                    throw StartFailure(formatReason(R.string.repeater_remove_old_group_failure, it))
-                }
-                createGroup(channel)
-            }
-        }
-        val routing = RoutingManager.LocalOnly(this, initialGroup.`interface`!!)
-        check(routing.start())
+    private suspend fun runLifespan(channel: WifiP2pManager.Channel) {
+        val self = currentCoroutineContext().job
+        var routing: RoutingManager? = null
         try {
+            val existing = p2pManager.requestGroupInfo(channel)
+            val initialGroup = when {
+                existing == null -> createGroup(channel)
+                existing.isGroupOwner -> existing
+                else -> {   // a stale non-owner group holds the interface; drop it before creating ours
+                    Timber.i("Removing old group ($existing)")
+                    p2pManager.removeGroup(channel)?.let {
+                        throw StartFailure(formatReason(R.string.repeater_remove_old_group_failure, it))
+                    }
+                    createGroup(channel)
+                }
+            }
+            routing = RoutingManager.LocalOnly(this, initialGroup.`interface`!!).also { check(it.start()) }
             timeoutMonitor = if (isAutoShutdownEnabled) {
                 TetherTimeoutMonitor(shutdownTimeoutMillis, currentCoroutineContext()) { binder.shutdown() }
             } else null
@@ -429,27 +498,104 @@ class RepeaterService : Service(), CoroutineScope {
                 showNotification(group)
             }
         } finally {
+            // A lifespan ending on its own withdraws its intent as a stop would, before any of its teardown suspends (a
+            // no-op once a stop or a successor has taken over). What follows only releases what this lifespan owns,
+            // routing first, then the group, each running even if the one before it fails.
+            stop(self)
             timeoutMonitor?.close()
             timeoutMonitor = null
-            withContext(NonCancellable) { routing.stop() }
-        }
-    } finally {
-        // Withdraw the active P2P interface before framework teardown starts. Group removal can outlive this
-        // service's foreground detach, and the shared notification otherwise keeps rendering the last group.
-        updateGroup(null)
-        showNotification()
-        withContext(NonCancellable) {
-            val group = try {
-                p2pManager.requestGroupInfo(channel)
-            } catch (e: Exception) {
-                Timber.w(e)
-                return@withContext
-            }
-            if (group?.isGroupOwner != true) return@withContext // nothing of ours left to remove
-            val reason = p2pManager.removeGroup(channel)
-            if (reason != null && reason != WifiP2pManager.BUSY) {   // BUSY means it is already going away
-                dismissIfApplicable()
-                SmartSnackbar.make(formatReason(R.string.repeater_remove_group_failure, reason)).show()
+            try {
+                withContext(NonCancellable) { routing?.stop() }
+            } finally {
+                // Every step of the removal goes through [channel], and a lost channel answers nothing any more, its
+                // pending listeners included: the removal runs as [groupRemoval], which losing the channel cancels. A
+                // channel already lost leaves nothing to remove the group with. Joined explicitly: a scope that is
+                // left to wait for its child resumes this cancelled lifespan with a CancellationException, which
+                // would replace a StartFailure on its way out.
+                if (this.channel === channel) try {
+                    withContext(NonCancellable) {
+                        val removal = launch {
+                            val group = try {
+                                p2pManager.requestGroupInfo(channel)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.w(e)
+                                return@launch
+                            }
+                            if (group?.isGroupOwner != true) return@launch // nothing of ours left to remove
+                            // removeGroup succeeds as soon as wpa_supplicant accepts the removal: the framework then
+                            // sits in OngoingGroupRemovalState, refusing CREATE_GROUP with BUSY, and still reports this
+                            // group until P2P_GROUP_REMOVED moves it out of GroupCreatedState, whose exit broadcasts
+                            // the connection change with groupFormed cleared. A successor must not adopt or recreate a
+                            // group before that, so the lifespan waits for it; the broadcast is not sticky, hence
+                            // registering before asking.
+                            // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#990
+                            // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2679
+                            // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2836
+                            // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#3002
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2268
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#5627
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#5899
+                            // Wi-Fi P2P turning unavailable is no sign of that: WIFI_P2P_STATE_CHANGED_ACTION reports
+                            // whether P2P is available (Wi-Fi going off says so at once), while GroupCreatedState, this
+                            // group's state until P2P_GROUP_REMOVED, turns the resulting DISABLE_P2P into one more
+                            // REMOVE_GROUP and defers it, so this group still goes, with its connection broadcast,
+                            // before P2P is torn down.
+                            // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2721
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-13.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#1093
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#5667
+                            // https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#6096
+                            val removed = CompletableDeferred<Unit>()
+                            val receiver = broadcastReceiver { _, intent ->
+                                if (intent.getParcelableExtra<WifiP2pInfo>(
+                                        WifiP2pManager.EXTRA_WIFI_P2P_INFO)?.groupFormed != true) removed.complete(Unit)
+                            }
+                            // on the application context, as this teardown can outlive the service and its receivers
+                            app.registerReceiver(receiver,
+                                intentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION))
+                            try {
+                                val reason = p2pManager.removeGroup(channel)
+                                // With no timeout, a wedged framework keeps this teardown fenced: only losing the
+                                // channel or destroying the service abandons the wait, which runs in the service's
+                                // scope for the latter, and is already over once the service is gone.
+                                if (reason == null) {
+                                    val wait = this@RepeaterService.launch {
+                                        // API 30-32 send the broadcast only to NETWORK_SETTINGS holders while Location
+                                        // is off, so poll there at serving's cadence until the group is no longer
+                                        // formed, whatever Location does meanwhile: a removal broadcast while it was
+                                        // off is missed for good
+                                        // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-11.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#160
+                                        // https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-11.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#3095
+                                        val poll = if (Build.VERSION.SDK_INT in 30 until 33) launch {
+                                            while (p2pManager.requestConnectionInfo(channel)?.groupFormed == true) {
+                                                delay(1.seconds)
+                                            }
+                                            removed.complete(Unit)
+                                        } else null
+                                        removed.await()
+                                        poll?.cancel()
+                                    }
+                                    try {
+                                        wait.join()
+                                    } finally {
+                                        wait.cancel()
+                                    }
+                                } else if (reason != WifiP2pManager.BUSY) {   // BUSY means it is already going away
+                                    dismissIfApplicable()
+                                    SmartSnackbar.make(
+                                        formatReason(R.string.repeater_remove_group_failure, reason)).show()
+                                }
+                            } finally {
+                                app.ensureReceiverUnregistered(receiver)
+                            }
+                        }
+                        groupRemoval = removal
+                        removal.join()
+                    }
+                } finally {
+                    groupRemoval = null
+                }
             }
         }
     }
@@ -490,13 +636,55 @@ class RepeaterService : Service(), CoroutineScope {
         if (Build.VERSION.SDK_INT >= 33) setVendorElements(channel)
         val ssid = networkName
         val psk = passphrase
+        /**
+         * Our group owner once it is found ready for routing, checked from the start and again on every signal that may
+         * mean it got there: Android reports a group formed with us as its owner and, on API 30+, Tethering serves its
+         * interface as local-only.
+         *
+         * On API 30+ AOSP's own P2P hands a group owner's interface to Tethering, which assigns its address and runs
+         * DHCP, and reports the group created only once Tethering lists that interface as local-only, so the tether
+         * states are the signal; their first emission covers a group already up.
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-11.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#868
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-11.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2434
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-11.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2471
+         * https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#5016
+         * https://android.googlesource.com/platform/packages/modules/Wifi/+/android-17.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#5062
+         *
+         * API 29 Tethering never serves P2P: it tracks only Wi-Fi, USB and Bluetooth interfaces, and only the soft AP
+         * broadcast makes one local-only. P2P instead configures the group owner's address and DHCP itself before
+         * entering GroupCreatedState, which marks the group formed, so a formed group is ready. Entering that state
+         * broadcasts this device turning connected, and P2P answers our requests only once the entry is done, so this
+         * broadcast signals every group formed, including a persistent group wpa_supplicant started, whose connection
+         * change is broadcast only once a client joins; connection changes are watched as well. Neither broadcast is
+         * sticky, hence the check right after registering.
+         * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/services/core/java/com/android/server/connectivity/Tethering.java#284
+         * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/services/core/java/com/android/server/connectivity/Tethering.java#355
+         * https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/services/core/java/com/android/server/connectivity/Tethering.java#847
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2364
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#3019
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2565
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2561
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#3677
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#1046
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#1974
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2571
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#2982
+         * https://android.googlesource.com/platform/frameworks/opt/net/wifi/+/android-10.0.0_r1/service/java/com/android/server/wifi/p2p/WifiP2pServiceImpl.java#3002
+         */
         val ready = async(start = CoroutineStart.UNDISPATCHED) {
-            TetherStates.flow.mapNotNull { states ->
+            (if (Build.VERSION.SDK_INT >= 30) {
+                TetherStates.flow.map { it.localOnly }
+            } else callbackFlow<Set<String>?> {    // null: Tethering has no say
+                val receiver = broadcastReceiver { _, _ -> trySend(null) }
+                registerReceiver(receiver, intentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION,
+                    WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION))
+                trySend(null)
+                awaitClose { ensureReceiverUnregistered(receiver) }
+            }.conflate()).mapNotNull { localOnly ->
                 val info = p2pManager.requestConnectionInfo(channel)
-                val group = p2pManager.requestGroupInfo(channel)
-                group?.takeIf {
+                p2pManager.requestGroupInfo(channel)?.takeIf {
                     info?.groupFormed == true && info.isGroupOwner && it.isGroupOwner &&
-                            states.localOnly.contains(it.`interface`)
+                            (localOnly == null || localOnly.contains(it.`interface`))
                 }
             }.first()
         }
@@ -578,15 +766,19 @@ class RepeaterService : Service(), CoroutineScope {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        val expected = e.cause is SupplicantP2pIface.Hidl12UnsupportedException ||
-                                e.cause is SupplicantP2pIface.P2pInterfaceUnavailableException
+                        val rootCause = e.getRootCause()
+                        val expected = rootCause is SupplicantP2pIface.Hidl12UnsupportedException ||
+                                rootCause is SupplicantP2pIface.P2pInterfaceUnavailableException
+                        val addGroupFailure = e.findCause<RepeaterCommands.AddGroupException>()
                         try {
                             createFrameworkGroup(channel, null) // possibly HIDL <1.2, start default group instead
                         } catch (fallback: StartFailure) {
+                            addGroupFailure?.fallback = fallback.reason.toString()
                             // The reproduced AIDL path reports this mode conflict as generic FAILURE_UNKNOWN; require
                             // the framework's independent BUSY result so unrelated generic failures remain reportable.
+                            // HIDL statuses arrive in the same shape; see SupplicantP2pIface.requireSuccess.
                             val incompatibleMode = fallback.reason == WifiP2pManager.BUSY && (expected ||
-                                    (e.getRootCause() as? ServiceSpecificException)?.errorCode ==
+                                    (rootCause as? ServiceSpecificException)?.errorCode ==
                                     SupplicantStatusCode.FAILURE_UNKNOWN)
                             if (incompatibleMode) {
                                 Timber.i("Supplicant group creation unavailable; framework fallback rejected as busy")
@@ -604,6 +796,7 @@ class RepeaterService : Service(), CoroutineScope {
                             fallback.addSuppressed(e)
                             throw fallback
                         }
+                        addGroupFailure?.fallback = "created"
                         if (!expected) Timber.w(e)
                         SmartSnackbar.make(e).show()
                     }
@@ -647,18 +840,20 @@ class RepeaterService : Service(), CoroutineScope {
     override fun onDestroy() {
         binder.detach()
         destroyed = true
-        // Cancel the live lifespan; its settle() drops the shared notification, closes the P2P channel and ends the scope
-        // once its own teardown finishes. With nothing running, do that wind-down here instead.
-        val current = session
-        if (current == null) {
-            ServiceNotification.stopForeground(this)
-            try {
-                channel?.close()
-            } finally {
-                channel = null
-                cancel()
-            }
-        } else current.cancel()
+        // Withdraw what this service publishes right away, as stop() would: the lifespan's teardown can outlive the
+        // service, and the shared notification would otherwise keep rendering its group meanwhile.
+        active.value = false
+        updateGroup(null)
+        ServiceNotification.stopForeground(this)
+        // Cancel the live lifespan; its settle() closes the P2P channel once its own teardown finishes. With nothing
+        // running, do that wind-down here instead. Ending the scope cancels the lifespan, and also abandons a
+        // teardown's wait for its group to go away, which only this or losing the channel may do.
+        if (session == null) try {
+            channel?.close()
+        } finally {
+            channel = null
+            cancel()
+        } else cancel()
         super.onDestroy()
     }
 }

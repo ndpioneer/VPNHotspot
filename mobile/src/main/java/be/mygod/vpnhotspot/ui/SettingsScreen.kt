@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -76,6 +76,7 @@ import be.mygod.vpnhotspot.root.Dump
 import be.mygod.vpnhotspot.root.RootManager
 import be.mygod.vpnhotspot.root.daemon.MasqueradeMode
 import be.mygod.vpnhotspot.ui.theme.VpnHotspotPreviewSurface
+import be.mygod.vpnhotspot.ui.theme.tonalOutlinedTextFieldColors
 import be.mygod.vpnhotspot.util.Services
 import be.mygod.vpnhotspot.util.UnblockCentral
 import be.mygod.vpnhotspot.util.allInterfaceNames
@@ -492,7 +493,6 @@ private fun <T> ListPreferenceRow(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 private fun TextPreferenceRow(
     @DrawableRes icon: Int,
     @StringRes title: Int,
@@ -554,7 +554,7 @@ private fun TextPreferenceRow(
                                     modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.SecondaryEditable),
                                 )
                             },
-                            colors = OutlinedTextFieldDefaults.tonalColors(),
+                            colors = tonalOutlinedTextFieldColors(),
                             shape = OutlinedTextFieldDefaults.roundedShape,
                             singleLine = true,
                         )
@@ -596,22 +596,37 @@ private fun TextPreferenceRow(
 private fun rememberInterfaceNameSuggestions(active: Boolean): State<List<String>> {
     val lifecycleOwner = LocalLifecycleOwner.current
     return produceState(initialValue = emptyList(), active, lifecycleOwner) {
+        value = emptyList() // produceState keeps the last value across key changes
         if (!active) return@produceState
         val interfaceNames = mutableMapOf<Network, List<String>>()
+        /**
+         * Local networks, such as tethering downstreams and Wi-Fi P2P groups, are never upstream candidates;
+         * see the same filter in [Upstreams].
+         */
+        val localNetworks = mutableSetOf<Network>()
         fun update() {
             value = interfaceNames.values.flatten().distinct().sorted()
         }
-        val callback = object : ConnectivityManager.NetworkCallback() {
+        open class Callback : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                if (network in localNetworks) return
                 interfaceNames[network] = properties.allInterfaceNames
                 update()
             }
 
             override fun onLost(network: Network) {
+                localNetworks.remove(network)
                 interfaceNames.remove(network)
                 update()
             }
         }
+        val callback = if (Upstreams.localNetworkCapabilitySupported) object : Callback() {
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK)) {
+                    localNetworks.add(network)
+                }
+            }
+        } else Callback()
         var registered = false
         fun register() {
             if (!registered) {
@@ -633,6 +648,7 @@ private fun rememberInterfaceNameSuggestions(active: Boolean): State<List<String
             override fun onStart(owner: LifecycleOwner) = register()
             override fun onStop(owner: LifecycleOwner) {
                 unregister()
+                localNetworks.clear()
                 interfaceNames.clear()
                 update()
             }

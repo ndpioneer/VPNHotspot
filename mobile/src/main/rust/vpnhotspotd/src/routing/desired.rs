@@ -303,6 +303,7 @@ impl Runtime {
                     prefix_len: ipv6_nat.gateway.network_length(),
                     interface: config.downstream.clone(),
                     table: ANDROID_ROUTE_TABLE_LOCAL_NETWORK,
+                    metric: None,
                 })),
             );
             push_unique(
@@ -323,6 +324,9 @@ impl Runtime {
                     prefix_len: 0,
                     interface: "lo".to_string(),
                     table: DAEMON_TABLE,
+                    // Every NAT66 session installs this route, so each owns its own copy keyed by
+                    // its downstream ifindex (see `Runtime::downstream_index`).
+                    metric: Some(self.downstream_index),
                 })),
             );
         }
@@ -394,6 +398,7 @@ impl Runtime {
                 ipv6_nat,
                 ports,
                 intercept_mode,
+                self.local_addresses(),
             );
         }
         if let Some(routed_prefix) = &config.routed_ipv6_prefix {
