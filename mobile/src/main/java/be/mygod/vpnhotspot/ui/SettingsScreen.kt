@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
@@ -250,11 +251,16 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                 )
             }
             row(R.string.settings_service_disable_ipv4) {
+                val ipv4ToggleEnabled = ipv6Mode != Ipv6Mode.Block
                 PreferenceSwitchRow(
                     icon = R.drawable.ic_science_off,
                     title = stringResource(R.string.settings_service_disable_ipv4),
                     summary = stringResource(R.string.settings_service_disable_ipv4_summary),
                     checked = disableIpv4,
+                    enabled = ipv4ToggleEnabled,
+                    onDisabledClick = {
+                        Toast.makeText(context, R.string.settings_service_disable_ipv4_blocked, Toast.LENGTH_SHORT).show()
+                    },
                     onCheckedChange = {
                         RoutingManager.disableIpv4 = it
                         disableIpv4 = it
@@ -300,6 +306,10 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                     ),
                     values = listOf(Ipv6Mode.System, Ipv6Mode.Block, Ipv6Mode.Nat, Ipv6Mode.Routed),
                     selectedValue = ipv6Mode,
+                    entryEnabled = { mode -> !(disableIpv4 && mode == Ipv6Mode.Block) },
+                    onDisabledEntryClick = {
+                        Toast.makeText(context, R.string.settings_service_ipv6_mode_block_disabled, Toast.LENGTH_SHORT).show()
+                    },
                     onValueChange = {
                         ipv6Mode = it
                         if (!inspectionMode) RoutingManager.ipv6Mode = it
@@ -364,7 +374,7 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                     },
                 )
             }
-            row(R.string.settings_service_auto_start) {
+            if (!autoRouteTethered) row(R.string.settings_service_auto_start) {
                 SwitchPreferenceRow(
                     icon = R.drawable.ic_power_settings_new,
                     title = R.string.settings_service_auto_start,
@@ -471,6 +481,8 @@ private fun <T> ListPreferenceRow(
     entrySummaries: List<AnnotatedString>,
     values: List<T>,
     selectedValue: T,
+    entryEnabled: (T) -> Boolean = { true },
+    onDisabledEntryClick: ((T) -> Unit)? = null,
     onValueChange: (T) -> Unit,
 ) {
     var selecting by rememberSaveable { mutableStateOf(false) }
@@ -487,6 +499,8 @@ private fun <T> ListPreferenceRow(
         selectedIndex = selectedIndex,
         entryLabel = entries::get,
         entrySummary = entrySummaries::getOrNull,
+        entryEnabled = { values.getOrNull(it)?.let(entryEnabled) ?: true },
+        onDisabledEntryClick = onDisabledEntryClick?.let { callback -> { values.getOrNull(it)?.let(callback) } },
         onDismissRequest = { selecting = false },
         onSelect = { values.getOrNull(it)?.let(onValueChange) },
     )

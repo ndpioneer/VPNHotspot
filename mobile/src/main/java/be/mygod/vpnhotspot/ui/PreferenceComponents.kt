@@ -61,6 +61,7 @@ import androidx.compose.runtime.key as composeKey
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -209,6 +210,7 @@ fun PreferenceRow(
     summary: String? = null,
     summaryContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -218,6 +220,7 @@ fun PreferenceRow(
         summary = summary,
         summaryContent = summaryContent,
         enabled = enabled,
+        onDisabledClick = onDisabledClick,
         iconContent = icon?.let {
             {
                 Icon(
@@ -240,15 +243,22 @@ fun PreferenceRow(
     summary: String? = null,
     summaryContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     iconContent: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val position = LocalPreferenceRowPosition.current
-    if (onClick == null) {
+    val rowModifier = modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.alpha(0.38f))
+    val effectiveOnClick = when {
+        enabled -> onClick
+        onDisabledClick != null -> onDisabledClick
+        else -> null
+    }
+    if (effectiveOnClick == null) {
         SegmentedListItem(
             shapes = preferenceRowShapes(position),
-            modifier = modifier.fillMaxWidth(),
+            modifier = rowModifier,
             enabled = enabled,
             leadingContent = iconContent,
             trailingContent = trailing,
@@ -259,10 +269,10 @@ fun PreferenceRow(
         )
     } else {
         SegmentedListItem(
-            onClick = onClick,
+            onClick = effectiveOnClick,
             shapes = preferenceRowShapes(position),
-            modifier = modifier.fillMaxWidth(),
-            enabled = enabled,
+            modifier = rowModifier,
+            enabled = true,
             leadingContent = iconContent,
             trailingContent = trailing,
             supportingContent = summaryContent ?: summary?.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
@@ -280,16 +290,19 @@ fun PreferenceRadioRow(
     modifier: Modifier = Modifier,
     summaryContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val position = LocalPreferenceRowPosition.current
+    val rowModifier = modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.alpha(0.38f))
+    val effectiveOnClick = if (enabled) onClick else (onDisabledClick ?: {})
     SegmentedListItem(
         selected = selected,
-        onClick = onClick,
+        onClick = effectiveOnClick,
         shapes = preferenceRowShapes(position),
-        modifier = modifier.fillMaxWidth(),
-        enabled = enabled,
-        leadingContent = { RadioButton(selected = selected, onClick = null) },
+        modifier = rowModifier,
+        enabled = true,
+        leadingContent = { RadioButton(selected = selected, enabled = enabled, onClick = null) },
         supportingContent = summaryContent,
         verticalAlignment = Alignment.CenterVertically,
         colors = preferenceRowColors(position),
@@ -307,6 +320,7 @@ fun PreferenceSwitchRow(
     summary: String? = null,
     summaryContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     PreferenceRow(
@@ -319,6 +333,7 @@ fun PreferenceSwitchRow(
         summary = summary,
         summaryContent = summaryContent,
         enabled = enabled,
+        onDisabledClick = onDisabledClick,
         trailing = {
             PreferenceSwitch(
                 checked = checked,
@@ -478,6 +493,8 @@ fun PreferenceSelectionSheet(
     selectedIndex: Int,
     entryLabel: (Int) -> String,
     entrySummary: (Int) -> AnnotatedString? = { null },
+    entryEnabled: (Int) -> Boolean = { true },
+    onDisabledEntryClick: ((Int) -> Unit)? = null,
     description: AnnotatedString? = null,
     onDismissRequest: () -> Unit,
     onSelect: (Int) -> Unit,
@@ -508,12 +525,15 @@ fun PreferenceSelectionSheet(
                 }
             }
             items(entryCount, key = { it }) { index ->
+                val enabled = entryEnabled(index)
                 PreferenceSelectionRow(
                     index = index,
                     count = entryCount,
                     selected = index == selectedIndex,
                     title = entryLabel(index),
                     summary = entrySummary(index),
+                    enabled = enabled,
+                    onDisabledClick = onDisabledEntryClick?.let { { it(index) } },
                 ) {
                     onSelect(index)
                     onDismissRequest()
@@ -530,6 +550,8 @@ fun PreferenceSelectionRow(
     selected: Boolean,
     title: String,
     summary: AnnotatedString? = null,
+    enabled: Boolean = true,
+    onDisabledClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     CompositionLocalProvider(LocalPreferenceRowPosition provides PreferenceRowPosition(index, count)) {
@@ -537,6 +559,8 @@ fun PreferenceSelectionRow(
             selected = selected,
             titleContent = { Text(title) },
             summaryContent = summary?.let { { Text(it) } },
+            enabled = enabled,
+            onDisabledClick = onDisabledClick,
             onClick = onClick,
         )
     }
