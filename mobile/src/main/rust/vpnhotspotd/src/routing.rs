@@ -335,12 +335,14 @@ impl Runtime {
 }
 
 
-fn system_ra_drop_rule() -> IptablesRule {
+fn system_ra_drop_rule(downstream: &str) -> IptablesRule {
     IptablesRule::new(
         IptablesTarget::Ipv6,
         "filter",
         "OUTPUT",
         vec![
+            "-o".into(),
+            downstream.into(),
             "-p".into(),
             "icmpv6".into(),
             "--icmpv6-type".into(),
@@ -356,8 +358,8 @@ fn system_ra_drop_rule() -> IptablesRule {
     )
 }
 
-pub(crate) async fn block_system_router_advertisements() -> io::Result<()> {
-    let rule = system_ra_drop_rule();
+pub(crate) async fn block_system_router_advertisements(downstream: &str) -> io::Result<()> {
+    let rule = system_ra_drop_rule(downstream);
     apply_iptables_batch(rule.target, rule.table, std::slice::from_ref(&rule)).await
 }
 

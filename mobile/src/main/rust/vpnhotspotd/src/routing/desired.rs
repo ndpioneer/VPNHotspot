@@ -225,7 +225,7 @@ impl Runtime {
         if !is_system_ipv6 {
             push_unique(
                 &mut mutations,
-                RoutingMutation::Iptables(super::system_ra_drop_rule()),
+                RoutingMutation::Iptables(super::system_ra_drop_rule(&config.downstream)),
             );
         }
         if config.ipv6_block {

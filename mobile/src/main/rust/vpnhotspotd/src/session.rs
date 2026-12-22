@@ -50,7 +50,7 @@ impl Session {
             && config.ipv6_nat.is_none()
             && config.routed_ipv6_prefix.is_none();
         if !is_system_ipv6 {
-            if let Err(e) = routing::block_system_router_advertisements().await {
+            if let Err(e) = routing::block_system_router_advertisements(&config.downstream).await {
                 report::io("session.block_system_ra", e);
             }
         }
