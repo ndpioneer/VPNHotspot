@@ -797,7 +797,7 @@ private fun PrefixPreferenceRow(
                         singleLine = true,
                         isError = !isValid,
                         supportingText = if (!isValid) {
-                            { Text("Invalid IPv6 CIDR format (e.g. 2001:db8:1::/64)", color = MaterialTheme.colorScheme.error) }
+                            { Text(stringResource(R.string.settings_service_ipv6_mode_routed_invalid_cidr), color = MaterialTheme.colorScheme.error) }
                         } else null,
                     )
                 }

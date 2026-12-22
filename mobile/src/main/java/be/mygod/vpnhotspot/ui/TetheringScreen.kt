@@ -650,7 +650,7 @@ private fun TetheringTypeRow(
 
     val toggle: () -> Unit = toggle@{
         if (!enabled && !checked) {
-            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.tethering_manage_routed_ipv6_single_interface, Toast.LENGTH_SHORT).show()
             return@toggle
         }
         if (isTransitioning) return@toggle
@@ -676,15 +676,15 @@ private fun TetheringTypeRow(
         }
     }
     val effectiveSummary = if (isTransitioning) {
-        AnnotatedString(if (checked) "Turning off…" else "Turning on…")
+        AnnotatedString(stringResource(if (checked) R.string.tethering_state_turning_off else R.string.tethering_state_turning_on))
     } else if (isProfileSwitching && (checked || wasCheckedBeforeSwitch)) {
-        AnnotatedString("Switching…")
+        AnnotatedString(stringResource(R.string.tethering_state_switching))
     } else summary
 
     val onRowClick: () -> Unit = onRowClick@{
         if (isProfileSwitching) return@onRowClick
         if (!enabled && !checked) {
-            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.tethering_manage_routed_ipv6_single_interface, Toast.LENGTH_SHORT).show()
         } else {
             (onConfigure ?: toggle)()
         }
@@ -692,7 +692,7 @@ private fun TetheringTypeRow(
     val onSwitchToggle: () -> Unit = onSwitchToggle@{
         if (isProfileSwitching) return@onSwitchToggle
         if (!enabled && !checked) {
-            Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, R.string.tethering_manage_routed_ipv6_single_interface, Toast.LENGTH_SHORT).show()
         } else {
             toggle()
         }
@@ -733,7 +733,7 @@ private fun BluetoothTetheringRow(
     }
     val scope = rememberCoroutineScope()
     val effectiveSummary = if (isProfileSwitching && (active == true || wasActiveBeforeSwitch)) {
-        AnnotatedString("Switching…")
+        AnnotatedString(stringResource(R.string.tethering_state_switching))
     } else summary
     val btSwitchEnabled = enabled && !isProfileSwitching && bluetoothTethering != null
     val btRowEnabled = !isProfileSwitching && bluetoothTethering != null
@@ -747,7 +747,7 @@ private fun BluetoothTetheringRow(
         onClick = {
             if (isProfileSwitching) return@TetheringRow
             if (!enabled && active != true) {
-                Toast.makeText(context, "Routed IPv6 cannot be used on multiple interfaces", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.tethering_manage_routed_ipv6_single_interface, Toast.LENGTH_SHORT).show()
                 return@TetheringRow
             }
             if (!Settings.System.canWrite(context)) try {

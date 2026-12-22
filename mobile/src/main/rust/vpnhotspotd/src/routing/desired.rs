@@ -407,33 +407,71 @@ impl Runtime {
                     interface: config.downstream.clone(),
                 })),
             );
+            push_unique(
+                &mut mutations,
+                RoutingMutation::Ip(IpCommand::Rule(IpRuleCommand {
+                    operation: IpOperation::Replace,
+                    family: IpFamily::Ipv6,
+                    iif: config.downstream.clone(),
+                    priority: rule_priority(
+                        RULE_PRIORITY_UPSTREAM_DISABLE_SYSTEM_BASE,
+                    ),
+                    action: RuleAction::Unreachable,
+                    table: 0,
+                    fwmark: None,
+                    ip_protocol: None,
+                })),
+            );
             let mut seen_upstreams = HashSet::new();
-            for ifname in config.primary_upstream_interfaces.iter().chain(config.fallback_upstream_interfaces.iter()) {
-                if !seen_upstreams.insert(ifname.as_str()) {
-                    continue;
+            for (interfaces, role) in [
+                (&config.primary_upstream_interfaces, UpstreamRole::Primary),
+                (
+                    &config.fallback_upstream_interfaces,
+                    UpstreamRole::Fallback,
+                ),
+            ] {
+                for ifname in interfaces {
+                    if !seen_upstreams.insert(ifname.as_str()) {
+                        continue;
+                    }
+                    let ifindex = match netlink::link_index(
+                        &mut self.connection,
+                        ifname,
+                    )
+                    .await
+                    {
+                        Ok(idx) => idx,
+                        Err(e) if netlink::is_missing_link(&e) => continue,
+                        Err(e) => {
+                            report::io_with_details(
+                                "routing.resolve_upstream_index",
+                                e,
+                                [("upstream", ifname.as_str())],
+                            );
+                            continue;
+                        }
+                    };
+                    push_unique(
+                        &mut mutations,
+                        RoutingMutation::Ip(IpCommand::Rule(IpRuleCommand {
+                            operation: IpOperation::Replace,
+                            family: IpFamily::Ipv6,
+                            iif: config.downstream.clone(),
+                            priority: rule_priority(match role {
+                                UpstreamRole::Primary => {
+                                    RULE_PRIORITY_UPSTREAM_BASE
+                                }
+                                UpstreamRole::Fallback => {
+                                    RULE_PRIORITY_UPSTREAM_FALLBACK_BASE
+                                }
+                            }),
+                            action: RuleAction::Lookup,
+                            table: 1000 + ifindex,
+                            fwmark: None,
+                            ip_protocol: None,
+                        })),
+                    );
                 }
-                let ifindex = match netlink::link_index(
-                    &mut self.connection,
-                    ifname,
-                )
-                .await
-                {
-                    Ok(idx) => idx,
-                    Err(_) => continue,
-                };
-                push_unique(
-                    &mut mutations,
-                    RoutingMutation::Ip(IpCommand::Rule(IpRuleCommand {
-                        operation: IpOperation::Replace,
-                        family: IpFamily::Ipv6,
-                        iif: config.downstream.clone(),
-                        priority: rule_priority(RULE_PRIORITY_UPSTREAM_BASE),
-                        action: RuleAction::Lookup,
-                        table: 1000 + ifindex,
-                        fwmark: None,
-                        ip_protocol: None,
-                    })),
-                );
             }
             // Clamp TCP MSS to Path MTU for forwarded IPv6 packets
             push_unique(

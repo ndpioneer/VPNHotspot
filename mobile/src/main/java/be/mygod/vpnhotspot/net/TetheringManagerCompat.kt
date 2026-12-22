@@ -288,19 +288,22 @@ object TetheringManagerCompat {
         if (suppressed != null) Timber.w(suppressed)
     }
     suspend fun stopTethering(type: Int) {
-        if (TetherType.fromTetheringType(type).isWifi) {
-            WifiCountryCodeManager.revertAfterStop()
+        try {
+            if (Build.VERSION.SDK_INT >= 30) try {
+                stopTethering(type, app)
+            } catch (e: Failure) {
+                if (e.errorCode != TetheringManager.TETHER_ERROR_NO_CHANGE_TETHERING_PERMISSION) throw e
+                stopTetheringRoot(type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stopTetheringRoot(type, e)
+            } else stopTetheringLegacy(type, null)
+        } finally {
+            if (TetherType.fromTetheringType(type).isWifi) {
+                WifiCountryCodeManager.revertAfterStop()
+            }
         }
-        if (Build.VERSION.SDK_INT >= 30) try {
-            stopTethering(type, app)
-        } catch (e: Failure) {
-            if (e.errorCode != TetheringManager.TETHER_ERROR_NO_CHANGE_TETHERING_PERMISSION) throw e
-            stopTetheringRoot(type)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            stopTetheringRoot(type, e)
-        } else stopTetheringLegacy(type, null)
     }
     fun stopTetheringLegacy(type: Int) = stopTethering(Services.connectivity, type)
     private suspend fun stopTetheringLegacy(type: Int, suppressed: Exception?) {

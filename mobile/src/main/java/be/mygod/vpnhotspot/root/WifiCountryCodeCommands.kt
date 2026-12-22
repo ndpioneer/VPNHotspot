@@ -16,12 +16,7 @@ import java.io.File
 @Parcelize
 data class ForceWifiCountryCode(val countryCode: String?) : RootCommandNoResult {
     override suspend fun execute() = null.also {
-        val args = if (countryCode.isNullOrEmpty()) {
-            arrayOf("/system/bin/cmd", "wifi", "force-country-code", "disabled")
-        } else {
-            arrayOf("/system/bin/cmd", "wifi", "force-country-code", "enabled", countryCode)
-        }
-        val (exit, output) = ProcessBuilder(*args).apply {
+        suspend fun runCmd(vararg cmdArgs: String): Pair<Int, String> = ProcessBuilder(*cmdArgs).apply {
             redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
         }.startPipes(stdin = false).use { pipes ->
             var stdout: ByteReadChannel? = null
@@ -39,6 +34,24 @@ data class ForceWifiCountryCode(val countryCode: String?) : RootCommandNoResult 
                 stderr?.cancel(null)
             }
         }
-        if (exit != 0) throw RemoteException("cmd wifi force-country-code exited with $exit: $output")
+
+        val primaryArgs = if (countryCode.isNullOrEmpty()) {
+            arrayOf("/system/bin/cmd", "wifi", "force-country-code", "disabled")
+        } else {
+            arrayOf("/system/bin/cmd", "wifi", "force-country-code", "enabled", countryCode)
+        }
+        val (exit, output) = runCmd(*primaryArgs)
+        if (exit != 0) {
+            // OEM/Legacy fallback: some builds (e.g. Samsung One UI or pre-Mainline) support set-wifi-country-code
+            val fallbackArgs = if (countryCode.isNullOrEmpty()) {
+                arrayOf("/system/bin/cmd", "wifi", "set-wifi-country-code", "")
+            } else {
+                arrayOf("/system/bin/cmd", "wifi", "set-wifi-country-code", countryCode)
+            }
+            val (fallbackExit, fallbackOutput) = runCmd(*fallbackArgs)
+            if (fallbackExit != 0) {
+                throw RemoteException("Failed to force country code ($exit: $output, fallback $fallbackExit: $fallbackOutput)")
+            }
+        }
     }
 }
