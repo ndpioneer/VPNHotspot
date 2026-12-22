@@ -251,7 +251,7 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
             }
             row(R.string.settings_service_disable_ipv4) {
                 PreferenceSwitchRow(
-                    icon = R.drawable.ic_visibility_off,
+                    icon = R.drawable.ic_science_off,
                     title = stringResource(R.string.settings_service_disable_ipv4),
                     summary = stringResource(R.string.settings_service_disable_ipv4_summary),
                     checked = disableIpv4,
@@ -262,18 +262,18 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                 )
             }
             if (ipv6Mode == Ipv6Mode.Routed) {
-                row("settings_service_ipv6_routed_prefix") {
+                row(R.string.settings_service_ipv6_routed_prefix) {
                     PrefixPreferenceRow(
-                        icon = R.drawable.ic_router,
-                        title = "Routed IPv6 Prefix",
+                        icon = R.drawable.ic_broadcast_on_home,
+                        title = stringResource(R.string.settings_service_ipv6_routed_prefix),
                         value = routedPrefixPreference.orEmpty(),
                         summary = if (routedPrefixPreference.isNullOrBlank()) {
-                            "Auto-detect from upstream tunnel"
+                            stringResource(R.string.settings_service_ipv6_routed_prefix_auto)
                         } else {
                             routedPrefixPreference!!
                         },
-                        description = "Specify a custom delegated IPv6 prefix (e.g. 2001:db8:2::/64) for multi-subnet/transit setups. Leave blank to auto-detect from tunnel.",
-                        placeholder = "e.g. 2001:db8:2::/64",
+                        description = stringResource(R.string.settings_service_ipv6_routed_prefix_description),
+                        placeholder = stringResource(R.string.settings_service_ipv6_routed_prefix_placeholder),
                         onValueChange = {
                             if (!inspectionMode) {
                                 app.pref.edit { putString("service.ipv6.routed_prefix", it.ifBlank { null }) }

@@ -398,6 +398,7 @@
     <string name="profiles_empty">No saved profiles</string>
     <string name="profiles_delete_confirm">Delete profile "%s"?</string>
     <string name="profiles_applied">Applied profile "%s"</string>
+    <string name="profiles_saved">Saved profile "%s"</string>
     <string name="wifi_country_code_title">Country Code</string>
     <string name="wifi_country_code_system_default">System default</string>
     <string name="wifi_country_code_search_hint">Search country or code…</string>
@@ -482,6 +483,10 @@
     <string name="wifi_save">Save</string>
 
     <string name="settings_service_ipv6_mode_routed_invalid_cidr">Invalid IPv6 CIDR format (e.g. 2001:db8:1::/64)</string>
+    <string name="settings_service_ipv6_routed_prefix">Routed IPv6 Prefix</string>
+    <string name="settings_service_ipv6_routed_prefix_auto">Auto-detect from upstream tunnel</string>
+    <string name="settings_service_ipv6_routed_prefix_description">Specify a custom delegated IPv6 prefix (e.g. 2001:db8:2::/64) for multi-subnet/transit setups. Leave blank to auto-detect from tunnel.</string>
+    <string name="settings_service_ipv6_routed_prefix_placeholder">e.g. 2001:db8:2::/64</string>
     <string name="tethering_manage_routed_ipv6_single_interface">Routed IPv6 cannot be used on multiple interfaces</string>
     <string name="tethering_state_turning_on">Turning on…</string>
     <string name="tethering_state_turning_off">Turning off…</string>

@@ -106,14 +106,16 @@ pub(crate) async fn read_counters(
                     let Ok(packets) = pkts_s.parse::<u64>() else { return; };
                     let Ok(bytes) = bytes_s.parse::<u64>() else { return; };
 
-                    let is_received = source == "::/0" || source == "anywhere";
-                    let is_sent = dest == "::/0" || dest == "anywhere";
+                    let is_anywhere = |s: &str| matches!(s, "::/0" | "anywhere" | "default" | "::");
+                    let is_received = is_anywhere(source);
+                    let is_sent = is_anywhere(dest);
                     if is_received == is_sent {
                         return;
                     }
 
                     let addr_str = if is_received { dest } else { source };
-                    let Ok(addr) = addr_str.parse::<Ipv6Addr>() else { return; };
+                    let clean_addr = addr_str.split("/").next().unwrap_or(addr_str);
+                    let Ok(addr) = clean_addr.parse::<Ipv6Addr>() else { return; };
                     let downstream = (if is_received { output } else { input }).to_string();
 
                     let key = (downstream, addr);

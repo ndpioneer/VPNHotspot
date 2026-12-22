@@ -373,7 +373,7 @@ val ipsecForwardPolicy = event.payload?.ipsec_forward_policy ?: throw IOExceptio
         } else null
         val routedDns = if (ipv6Mode == Ipv6Mode.Routed) {
             val dns = primaryUpstream.upstream?.properties?.dnsServers?.firstOrNull { it is Inet6Address }
-                ?: java.net.InetAddress.getByName("2606:4700:4700::1111")
+                ?: android.net.InetAddresses.parseNumericAddress("2606:4700:4700::1111")
             dns.address.toByteString()
         } else null
         SessionConfig(

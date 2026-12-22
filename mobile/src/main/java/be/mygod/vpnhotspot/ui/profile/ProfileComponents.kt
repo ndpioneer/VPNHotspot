@@ -185,7 +185,7 @@ fun ProfileSelectorSheet(
                             parentScope.launch {
                                 val success = ProfileManager.applyProfile(profile, snackbarHostState)
                                 if (success) {
-                                    Toast.makeText(App.app, "Applied profile \"${profile.name}\"", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(App.app, App.app.getString(R.string.profiles_applied, profile.name), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -205,7 +205,7 @@ fun ProfileSelectorSheet(
                     val current = ProfileManager.captureCurrentSnapshot()
                     ProfileManager.saveProfile(name, current)
                     showSaveDialog = false
-                    Toast.makeText(App.app, "Saved profile \"$name\"", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(App.app, App.app.getString(R.string.profiles_saved, name), Toast.LENGTH_SHORT).show()
                 }
             },
         )
