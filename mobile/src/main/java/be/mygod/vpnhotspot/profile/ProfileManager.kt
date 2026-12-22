@@ -8,7 +8,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.core.content.edit
 import be.mygod.vpnhotspot.App.Companion.app
 import be.mygod.vpnhotspot.StaticIpSetter
+import be.mygod.vpnhotspot.net.TetherStates
+import be.mygod.vpnhotspot.net.TetherType
 import be.mygod.vpnhotspot.net.TetheringManagerCompat
+import kotlinx.coroutines.flow.first
 import be.mygod.vpnhotspot.net.monitor.Upstreams
 import be.mygod.vpnhotspot.net.wifi.SoftApConfigurationCompat
 import be.mygod.vpnhotspot.net.wifi.SoftApConfigurationCompat.Companion.toCompat
@@ -74,6 +77,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     fun refreshCurrent() {
+        if (_isTransitioning.value) return
         scope.launch {
             val snapshot = captureCurrentSnapshot()
             _currentSnapshot.value = snapshot
@@ -153,6 +157,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             bandOptimization = softAp.isBandOptimizationEnabled,
             maxClients = softAp.maxNumberOfClients,
             macRandomization = softAp.macRandomizationSetting,
+            maxChannelBandwidth = softAp.maxChannelBandwidth,
             ieee80211ax = softAp.isIeee80211axEnabled,
             ieee80211be = softAp.isIeee80211beEnabled,
             clientIsolation = softAp.isClientIsolationEnabled,
@@ -174,6 +179,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             return doApplyProfile(profile, snackbarHostState)
         } finally {
             _isTransitioning.value = false
+            refreshCurrent()
         }
     }
 
@@ -181,11 +187,18 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
         val snap = profile.snapshot
         val current = captureCurrentSnapshot()
 
-        val wasWifiApEnabled = WifiApManager.isWifiApEnabled
+        val currentTethered = try { TetherStates.flow.first().tethered } catch (_: Exception) { emptySet() }
+        val wasWifiApEnabled = currentTethered.any { TetherType.ofInterface(it) == TetherType.WIFI } || WifiApManager.isWifiApEnabled
         if (wasWifiApEnabled) {
             try {
                 TetheringManagerCompat.stopTethering(TetheringManager.TETHERING_WIFI)
-                delay(600)
+                withTimeoutOrNull(3000) {
+                    while (true) {
+                        val active = TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
+                        if (!active && !WifiApManager.isWifiApEnabled) break
+                        delay(100)
+                    }
+                }
             } catch (e: Exception) {
                 Timber.w(e, "Failed to stop Wi-Fi tethering during profile switch")
             }
@@ -209,6 +222,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             isBandOptimizationEnabled = snap.bandOptimization,
             maxNumberOfClients = snap.maxClients,
             macRandomizationSetting = snap.macRandomization,
+            maxChannelBandwidth = snap.maxChannelBandwidth,
             isIeee80211axEnabled = snap.ieee80211ax,
             isIeee80211beEnabled = snap.ieee80211be,
             isClientIsolationEnabled = snap.clientIsolation,
@@ -242,19 +256,23 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
         // 4. Restart Wi-Fi tethering if it was running
         if (wasWifiApEnabled) {
             try {
-                delay(400)
+                delay(300)
                 TetheringManagerCompat.startTethering(TetheringManager.TETHERING_WIFI, true)
-                // Wait for Wi-Fi AP to re-appear or up to 2 seconds so transition does not drop prematurely
-                for (i in 0 until 20) {
-                    delay(100)
-                    if (WifiApManager.isWifiApEnabled) break
+                // Wait for Wi-Fi tethering to appear in TetherStates (up to 6s for country code / HAL channel recalibration)
+                withTimeoutOrNull(6000) {
+                    while (true) {
+                        val active = TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
+                        if (active) break
+                        delay(100)
+                    }
                 }
+                // Settle delay so UI Compose tree re-renders with active state before transition lock releases
+                delay(400)
             } catch (e: Exception) {
                 Timber.w(e, "Failed to restart Wi-Fi tethering after profile switch")
             }
         }
 
-        refreshCurrent()
         return applied
     }
 }

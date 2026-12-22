@@ -3,7 +3,11 @@ package be.mygod.vpnhotspot.net.wifi
 import androidx.core.content.edit
 import be.mygod.vpnhotspot.App.Companion.app
 import be.mygod.vpnhotspot.root.ForceWifiCountryCode
+import be.mygod.vpnhotspot.net.TetherStates
+import be.mygod.vpnhotspot.net.TetherType
 import be.mygod.vpnhotspot.root.RootManager
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
@@ -82,8 +86,19 @@ object WifiCountryCodeManager {
 
     suspend fun revertAfterStop() {
         if (!isOverridden) return
+        // Wait for asynchronous tether teardown to complete (up to 1.5s)
+        for (i in 0 until 15) {
+            val wifiActive = try {
+                TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
+            } catch (_: Exception) { false } || WifiApManager.isWifiApEnabled
+            if (!wifiActive) break
+            delay(100)
+        }
         // Do not revert if Wi-Fi hotspot is still active!
-        if (WifiApManager.isWifiApEnabled) {
+        val stillActive = try {
+            TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
+        } catch (_: Exception) { false } || WifiApManager.isWifiApEnabled
+        if (stillActive) {
             Timber.i("Skipping country code revert because Wi-Fi AP is still active")
             return
         }

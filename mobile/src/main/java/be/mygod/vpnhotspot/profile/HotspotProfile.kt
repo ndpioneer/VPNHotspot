@@ -1,6 +1,7 @@
 package be.mygod.vpnhotspot.profile
 
 import android.net.wifi.SoftApConfiguration
+import android.net.wifi.SoftApInfo
 import android.os.Build
 import be.mygod.vpnhotspot.net.wifi.SoftApConfigurationCompat
 import org.json.JSONArray
@@ -23,6 +24,7 @@ data class ProfileSnapshot(
     val bandOptimization: Boolean? = null,
     val maxClients: Int = 0,
     val macRandomization: Int = SoftApConfigurationCompat.RANDOMIZATION_PERSISTENT,
+    val maxChannelBandwidth: Int = SoftApInfo.CHANNEL_WIDTH_AUTO,
     val ieee80211ax: Boolean = true,
     val ieee80211be: Boolean = true,
     val clientIsolation: Boolean = false,
@@ -53,6 +55,7 @@ data class ProfileSnapshot(
         if (bandOptimization != null) put("bandOptimization", bandOptimization)
         put("maxClients", maxClients)
         put("macRandomization", macRandomization)
+        put("maxChannelBandwidth", maxChannelBandwidth)
         put("ieee80211ax", ieee80211ax)
         put("ieee80211be", ieee80211be)
         put("clientIsolation", clientIsolation)
@@ -84,6 +87,7 @@ data class ProfileSnapshot(
             bandOptimization = if (json.has("bandOptimization")) json.getBoolean("bandOptimization") else null,
             maxClients = json.optInt("maxClients", 0),
             macRandomization = json.optInt("macRandomization", SoftApConfigurationCompat.RANDOMIZATION_PERSISTENT),
+            maxChannelBandwidth = json.optInt("maxChannelBandwidth", SoftApInfo.CHANNEL_WIDTH_AUTO),
             ieee80211ax = json.optBoolean("ieee80211ax", true),
             ieee80211be = json.optBoolean("ieee80211be", true),
             clientIsolation = json.optBoolean("clientIsolation", false),
