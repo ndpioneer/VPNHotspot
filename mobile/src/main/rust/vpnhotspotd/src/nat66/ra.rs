@@ -659,7 +659,7 @@ async fn purge_downstream_carrier_address(
             continue;
         }
         if let Some(downstream_pfx) = downstream_ipv6_prefix(&message) {
-            if downstream_pfx == prefix {
+            if downstream_pfx.network() == prefix.network() {
                 let _ = handle.delete_address(message).await;
                 report::stdout!(
                     "ra purged carrier address {} from {}",
