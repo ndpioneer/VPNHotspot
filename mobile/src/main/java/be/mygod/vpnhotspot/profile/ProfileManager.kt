@@ -69,6 +69,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             "service.disableIpv4",
             "service.ipv6Mode",
             "service.ipv6.routed_prefix",
+            "service.ipv6.routed_dns",
             Upstreams.KEY_PRIMARY,
             Upstreams.KEY_FALLBACK,
             "service.wifiLock",
@@ -165,6 +166,7 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             disableIpv4 = app.pref.getBoolean("service.disableIpv4", false),
             ipv6Mode = app.pref.getString("service.ipv6Mode", "System") ?: "System",
             routedIpv6Prefix = app.pref.getString("service.ipv6.routed_prefix", null)?.ifEmpty { null },
+            routedIpv6Dns = app.pref.getString("service.ipv6.routed_dns", null)?.ifEmpty { null },
             upstream = app.pref.getString(Upstreams.KEY_PRIMARY, null)?.ifEmpty { null },
             fallbackUpstream = app.pref.getString(Upstreams.KEY_FALLBACK, null)?.ifEmpty { null },
             wifiLockMode = try { WifiDoubleLock.mode.name } catch (_: Exception) { null },
@@ -193,10 +195,8 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             try {
                 TetheringManagerCompat.stopTethering(TetheringManager.TETHERING_WIFI)
                 withTimeoutOrNull(3000) {
-                    while (true) {
-                        val active = TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
-                        if (!active && !WifiApManager.isWifiApEnabled) break
-                        delay(100)
+                    TetherStates.flow.first { states ->
+                        !states.tethered.any { TetherType.ofInterface(it) == TetherType.WIFI } && !WifiApManager.isWifiApEnabled
                     }
                 }
             } catch (e: Exception) {
@@ -237,6 +237,8 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
             putString("service.ipv6Mode", snap.ipv6Mode)
             if (snap.routedIpv6Prefix != null) putString("service.ipv6.routed_prefix", snap.routedIpv6Prefix)
             else remove("service.ipv6.routed_prefix")
+            if (snap.routedIpv6Dns != null) putString("service.ipv6.routed_dns", snap.routedIpv6Dns)
+            else remove("service.ipv6.routed_dns")
             if (snap.upstream != null) putString(Upstreams.KEY_PRIMARY, snap.upstream)
             else remove(Upstreams.KEY_PRIMARY)
             if (snap.fallbackUpstream != null) putString(Upstreams.KEY_FALLBACK, snap.fallbackUpstream)
@@ -260,10 +262,8 @@ object ProfileManager : SharedPreferences.OnSharedPreferenceChangeListener {
                 TetheringManagerCompat.startTethering(TetheringManager.TETHERING_WIFI, true)
                 // Wait for Wi-Fi tethering to appear in TetherStates (up to 6s for country code / HAL channel recalibration)
                 withTimeoutOrNull(6000) {
-                    while (true) {
-                        val active = TetherStates.flow.first().tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
-                        if (active) break
-                        delay(100)
+                    TetherStates.flow.first { states ->
+                        states.tethered.any { TetherType.ofInterface(it) == TetherType.WIFI }
                     }
                 }
                 // Settle delay so UI Compose tree re-renders with active state before transition lock releases

@@ -33,6 +33,7 @@ data class ProfileSnapshot(
     val disableIpv4: Boolean = false,
     val ipv6Mode: String = "System",
     val routedIpv6Prefix: String? = null,
+    val routedIpv6Dns: String? = null,
     val upstream: String? = null,
     val fallbackUpstream: String? = null,
     val wifiLockMode: String? = null,
@@ -42,7 +43,7 @@ data class ProfileSnapshot(
     fun toJson(): JSONObject = JSONObject().apply {
         put("ssid", ssid)
         put("securityType", securityType)
-        putOpt("passphrase", passphrase)
+        putOpt("passphrase", PassphraseCrypto.encrypt(passphrase))
         put("isHiddenSsid", isHiddenSsid)
         put("primaryBand", primaryBand)
         put("primaryChannel", primaryChannel)
@@ -63,6 +64,7 @@ data class ProfileSnapshot(
         put("disableIpv4", disableIpv4)
         put("ipv6Mode", ipv6Mode)
         putOpt("routedIpv6Prefix", routedIpv6Prefix)
+        putOpt("routedIpv6Dns", routedIpv6Dns)
         putOpt("upstream", upstream)
         putOpt("fallbackUpstream", fallbackUpstream)
         putOpt("wifiLockMode", wifiLockMode)
@@ -74,7 +76,7 @@ data class ProfileSnapshot(
         fun fromJson(json: JSONObject): ProfileSnapshot = ProfileSnapshot(
             ssid = json.optString("ssid", ""),
             securityType = json.optInt("securityType", SoftApConfiguration.SECURITY_TYPE_OPEN),
-            passphrase = json.optString("passphrase").ifEmpty { null },
+            passphrase = PassphraseCrypto.decrypt(json.optString("passphrase").ifEmpty { null }),
             isHiddenSsid = json.optBoolean("isHiddenSsid", false),
             primaryBand = json.optInt("primaryBand", SoftApConfiguration.BAND_2GHZ),
             primaryChannel = json.optInt("primaryChannel", 0),
@@ -95,6 +97,7 @@ data class ProfileSnapshot(
             disableIpv4 = json.optBoolean("disableIpv4", false),
             ipv6Mode = json.optString("ipv6Mode", "System"),
             routedIpv6Prefix = json.optString("routedIpv6Prefix").ifEmpty { null },
+            routedIpv6Dns = json.optString("routedIpv6Dns").ifEmpty { null },
             upstream = json.optString("upstream").ifEmpty { null },
             fallbackUpstream = json.optString("fallbackUpstream").ifEmpty { null },
             wifiLockMode = json.optString("wifiLockMode").ifEmpty { null },

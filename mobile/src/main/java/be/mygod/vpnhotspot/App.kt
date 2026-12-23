@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.ClipboardManager
 import android.content.ContentProvider
 import android.content.Context
@@ -102,7 +103,7 @@ class App : Application() {
             if (BuildConfig.DEBUG) detectAll() else detectFileUriExposure()
         }.penaltyListener(InPlaceExecutor) { Timber.w(it, "StrictMode VM policy violation") }.build())
         ServiceNotification.updateNotificationChannels()
-registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             /**
              * Without this, the licenses screen uses its own static Theme.Material3.DayNight colors. Its theme
              * lives in process-static fields, so it is set right before every creation of the screen, including
@@ -113,27 +114,42 @@ registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
                     vpnHotspotColorScheme(activity, false), vpnHotspotColorScheme(activity, true), Typography())
             }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStarted(activity: Activity) {
+                visibleActivities++
+            }
             override fun onActivityResumed(activity: Activity) = Unit
             override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) {
+                visibleActivities--
+            }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         initAutoRouteMonitor()
     }
 
+    private var visibleActivities = 0
+    val isForeground get() = visibleActivities > 0
+
     private fun initAutoRouteMonitor() {
         kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             be.mygod.vpnhotspot.net.TetherStates.flow.collect { states ->
                 if (states.tethered.isNotEmpty() && pref.getBoolean("service.autoRouteTethered", true)) {
+                    if (!isForeground) {
+                        Timber.d("Skipping background FGS start for TetheringService (app is in background)")
+                        return@collect
+                    }
                     try {
                         androidx.core.content.ContextCompat.startForegroundService(
                             this@App,
                             Intent(this@App, TetheringService::class.java),
                         )
                     } catch (e: IllegalStateException) {
-                        timber.log.Timber.w(e)
+                        if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
+                            Timber.w("ForegroundServiceStartNotAllowedException suppressed in initAutoRouteMonitor")
+                        } else {
+                            Timber.w(e)
+                        }
                     }
                 }
             }
