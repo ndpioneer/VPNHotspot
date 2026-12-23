@@ -371,8 +371,17 @@ val ipsecForwardPolicy = event.payload?.ipsec_forward_policy ?: throw IOExceptio
                 }
             }
         } else null
-        val routedDns = if (ipv6Mode == Ipv6Mode.Routed) {
-            val dns = primaryUpstream.upstream?.properties?.dnsServers?.firstOrNull { it is Inet6Address }
+        val routedDns = if (ipv6Mode == Ipv6Mode.Routed || ipv6Mode == Ipv6Mode.Nat) {
+            val customDns = app.pref.getString("service.ipv6.routed_dns", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { str ->
+                try {
+                    val addr = android.net.InetAddresses.parseNumericAddress(str)
+                    if (addr is Inet6Address) addr else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val dns = customDns
+                ?: primaryUpstream.upstream?.properties?.dnsServers?.firstOrNull { it is Inet6Address }
                 ?: android.net.InetAddresses.parseNumericAddress("2606:4700:4700::1111")
             dns.address.toByteString()
         } else null

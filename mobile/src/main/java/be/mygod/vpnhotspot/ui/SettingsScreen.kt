@@ -144,6 +144,9 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
     val routedPrefixPreference by if (inspectionMode) {
         remember { mutableStateOf<String?>(null) }
     } else rememberPreferenceString("service.ipv6.routed_prefix")
+    val routedDnsPreference by if (inspectionMode) {
+        remember { mutableStateOf<String?>(null) }
+    } else rememberPreferenceString("service.ipv6.routed_dns")
 
     if (!inspectionMode) {
         LaunchedEffect(Unit) {
@@ -283,6 +286,27 @@ fun SettingsScreen(snackbarHostState: SnackbarHostState) {
                         onValueChange = {
                             if (!inspectionMode) {
                                 app.pref.edit { putString("service.ipv6.routed_prefix", it.ifBlank { null }) }
+                            }
+                        },
+                    )
+                }
+            }
+            if (ipv6Mode == Ipv6Mode.Routed || ipv6Mode == Ipv6Mode.Nat) {
+                row(R.string.settings_service_ipv6_routed_dns) {
+                    DnsPreferenceRow(
+                        icon = R.drawable.ic_dns,
+                        title = stringResource(R.string.settings_service_ipv6_routed_dns),
+                        value = routedDnsPreference.orEmpty(),
+                        summary = if (routedDnsPreference.isNullOrBlank()) {
+                            stringResource(R.string.settings_service_ipv6_routed_dns_auto)
+                        } else {
+                            routedDnsPreference!!
+                        },
+                        description = stringResource(R.string.settings_service_ipv6_routed_dns_description),
+                        placeholder = stringResource(R.string.settings_service_ipv6_routed_dns_placeholder),
+                        onValueChange = {
+                            if (!inspectionMode) {
+                                app.pref.edit { putString("service.ipv6.routed_dns", it.ifBlank { null }) }
                             }
                         },
                     )
@@ -812,6 +836,83 @@ private fun PrefixPreferenceRow(
                         isError = !isValid,
                         supportingText = if (!isValid) {
                             { Text(stringResource(R.string.settings_service_ipv6_mode_routed_invalid_cidr), color = MaterialTheme.colorScheme.error) }
+                        } else null,
+                    )
+                }
+            },
+            confirmButton = {
+                DialogConfirmButton(
+                    enabled = isValid,
+                    onClick = {
+                        onValueChange(draft.text.trim())
+                        editing = false
+                    },
+                ) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                DialogDismissButton(onClick = { editing = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+
+@Composable
+private fun DnsPreferenceRow(
+    @DrawableRes icon: Int,
+    title: String,
+    value: String,
+    summary: String,
+    description: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit,
+) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberTextFieldValueAtEnd(value, editing)
+    val focusRequester = rememberDialogFocusRequester()
+
+    val draftText = draft.text.trim()
+    val isValid = draftText.isEmpty() || try {
+        val addr = android.net.InetAddresses.parseNumericAddress(draftText)
+        addr is java.net.Inet6Address
+    } catch (_: Exception) {
+        false
+    }
+
+    PreferenceRow(
+        icon = icon,
+        title = title,
+        summaryContent = { Text(summary) },
+        onClick = { editing = true },
+    )
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        placeholder = { Text(placeholder) },
+                        colors = OutlinedTextFieldDefaults.tonalColors(),
+                        shape = OutlinedTextFieldDefaults.roundedShape,
+                        singleLine = true,
+                        isError = !isValid,
+                        supportingText = if (!isValid) {
+                            { Text(stringResource(R.string.settings_service_ipv6_mode_routed_invalid_dns), color = MaterialTheme.colorScheme.error) }
                         } else null,
                     )
                 }

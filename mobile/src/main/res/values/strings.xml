@@ -274,11 +274,11 @@
     <string name="settings_service_ipv6_mode_block">Disabled</string>
     <!-- Android translation-index match: packages/apps/Settings/res/values/strings.xml:51 -->
     <string name="settings_service_ipv6_mode_system">System</string>
-    <string name="settings_service_ipv6_mode_nat">NAT (Userspace)</string>
+    <string name="settings_service_ipv6_mode_nat">NAT (/128, Userspace)</string>
     <string name="settings_service_ipv6_mode_routed">Routed (/64)</string>
-    <string name="settings_service_ipv6_mode_routed_summary">Route a delegated /64 IPv6 prefix from the upstream VPN interface without NAT.</string>
+    <string name="settings_service_ipv6_mode_routed_summary">Route a dedicated /64 IPv6 prefix from the upstream VPN or carrier without NAT. The provider must assign or route the /64 prefix to this device.</string>
     <string name="settings_service_disable_ipv4">Disable IPv4</string>
-    <string name="settings_service_disable_ipv4_summary">Run hotspot in IPv6-only mode and disable IPv4 forwarding.</string>
+    <string name="settings_service_disable_ipv4_summary">Run hotspot in IPv6-only mode and disable the IPv4 stack</string>
     <string name="settings_service_disable_ipv4_blocked">Cannot disable IPv4 while IPv6 is disabled</string>
     <string name="settings_service_ipv6_mode_block_disabled">Cannot disable IPv6 while IPv4 is disabled</string>
     <string name="settings_service_upstream_help">Main upstream interface regex used to reroute downstream traffic. VPN Hotspot itself must be allowed to use that VPN to work. Use &lt;tt&gt;none&lt;/tt&gt;, &lt;tt&gt;a^&lt;/tt&gt;, or another invalid regex to suppress tethering through VPN.</string>
@@ -487,8 +487,13 @@
     <string name="settings_service_ipv6_mode_routed_invalid_cidr">Invalid IPv6 CIDR format (e.g. 2001:db8:1::/64)</string>
     <string name="settings_service_ipv6_routed_prefix">Routed IPv6 Prefix</string>
     <string name="settings_service_ipv6_routed_prefix_auto">Auto-detect from upstream tunnel</string>
-    <string name="settings_service_ipv6_routed_prefix_description">Specify a custom delegated IPv6 prefix (e.g. 2001:db8:2::/64) for multi-subnet/transit setups. Leave blank to auto-detect from tunnel.</string>
+    <string name="settings_service_ipv6_routed_prefix_description">Specify the /64 IPv6 prefix routed through the tunnel for hotspot devices. A /64 is required for SLAAC. Leave blank to derive the prefix from the tunnel.</string>
     <string name="settings_service_ipv6_routed_prefix_placeholder">e.g. 2001:db8:2::/64</string>
+    <string name="settings_service_ipv6_routed_dns">IPv6 DNS</string>
+    <string name="settings_service_ipv6_routed_dns_auto">Auto-detect from upstream tunnel</string>
+    <string name="settings_service_ipv6_routed_dns_description">Specify a custom IPv6 DNS server to advertise to clients via RDNSS. Leave blank to use the upstream tunnel\'s DNS server, if available; otherwise, Cloudflare will be used.</string>
+    <string name="settings_service_ipv6_routed_dns_placeholder">e.g. 2606:4700:4700::1111</string>
+    <string name="settings_service_ipv6_mode_routed_invalid_dns">Invalid IPv6 address (e.g. 2606:4700:4700::1111)</string>
     <string name="tethering_manage_routed_ipv6_single_interface">Routed IPv6 cannot be used on multiple interfaces</string>
     <string name="tethering_state_turning_on">Turning on…</string>
     <string name="tethering_state_turning_off">Turning off…</string>

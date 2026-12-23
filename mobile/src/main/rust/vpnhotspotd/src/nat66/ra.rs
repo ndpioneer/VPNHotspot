@@ -613,7 +613,10 @@ async fn send_ra(
         let dns = config.routed_ipv6_dns.unwrap_or(router.address);
         (routed_prefix.network(), dns)
     } else if let Some(ipv6_nat) = config.ipv6_nat.as_ref() {
-        (ipv6_nat.gateway.network(), ipv6_nat.gateway.address())
+        let dns = config.routed_ipv6_dns.unwrap_or_else(|| {
+            std::net::Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)
+        });
+        (ipv6_nat.gateway.network(), dns)
     } else {
         return Err(RaSendError::Setup(io::Error::new(
             io::ErrorKind::InvalidData,

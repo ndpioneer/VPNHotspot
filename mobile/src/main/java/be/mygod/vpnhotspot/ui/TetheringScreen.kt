@@ -158,6 +158,8 @@ fun TetheringScreen(
     LaunchedEffect(isAnyTethered, routingVersion) {
         onRefresh()
         if (isAnyTethered) {
+            // Android does not emit TetherStates events when kernel IP addresses change on an active
+            // interface; poll progressively so SLAAC/carrier addresses appear without manual refresh.
             kotlinx.coroutines.delay(400)
             onRefresh()
             kotlinx.coroutines.delay(1200)
@@ -388,7 +390,6 @@ fun TetheringScreen(
                                         context.startForegroundService(Intent(context, TetheringService::class.java)
                                             .putExtra(TetheringService.EXTRA_ADD_INTERFACES, arrayOf(iface)))
                                         coroutineScope.launch {
-                                            // Progressive polling during daemon setup
                                             kotlinx.coroutines.delay(500)
                                             onRefresh()
                                             kotlinx.coroutines.delay(1000)

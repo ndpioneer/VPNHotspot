@@ -14,26 +14,24 @@ const ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
 
 pub fn make_current_ra_packet(advertised_prefix: Ipv6Cidr, dns_server: Ipv6Addr, mtu: u32) -> Vec<u8> {
     RaAdvertisement {
-        dns_server,
+        dns: Some((dns_server, 600)),
         advertised_prefix,
         mtu,
         router_lifetime: 1800,
         valid_lifetime: 3600,
         preferred_lifetime: 1800,
-        rdnss_lifetime: 600,
     }
     .encode()
 }
 
 pub fn make_zero_lifetime_ra_packet(prefix: Ipv6Inet, mtu: u32, keep_router: bool) -> Vec<u8> {
     RaAdvertisement {
-        dns_server: prefix.address(),
+        dns: None,
         advertised_prefix: prefix.network(),
         mtu,
         router_lifetime: if keep_router { 1800 } else { 0 },
         valid_lifetime: 0,
         preferred_lifetime: 0,
-        rdnss_lifetime: 0,
     }
     .encode()
 }
@@ -53,13 +51,12 @@ pub fn router_advertisement_destination(
 }
 
 struct RaAdvertisement {
-    dns_server: Ipv6Addr,
+    dns: Option<(Ipv6Addr, u32)>,
     advertised_prefix: Ipv6Cidr,
     mtu: u32,
     router_lifetime: u16,
     valid_lifetime: u32,
     preferred_lifetime: u32,
-    rdnss_lifetime: u32,
 }
 
 impl RaAdvertisement {
@@ -104,16 +101,18 @@ impl RaAdvertisement {
         packet.extend_from_slice(&0u16.to_be_bytes());
         packet.extend_from_slice(&self.mtu.to_be_bytes());
 
-        packet.extend_from_slice(
-            &NdpOptionHeader {
-                option_type: RDNSS_OPTION_TYPE,
-                length_units: RDNSS_OPTION_LENGTH_UNITS,
-            }
-            .to_bytes(),
-        );
-        packet.extend_from_slice(&0u16.to_be_bytes());
-        packet.extend_from_slice(&self.rdnss_lifetime.to_be_bytes());
-        packet.extend_from_slice(&self.dns_server.octets());
+        if let Some((dns_server, lifetime)) = self.dns {
+            packet.extend_from_slice(
+                &NdpOptionHeader {
+                    option_type: RDNSS_OPTION_TYPE,
+                    length_units: RDNSS_OPTION_LENGTH_UNITS,
+                }
+                .to_bytes(),
+            );
+            packet.extend_from_slice(&0u16.to_be_bytes());
+            packet.extend_from_slice(&lifetime.to_be_bytes());
+            packet.extend_from_slice(&dns_server.octets());
+        }
         packet
     }
 }
