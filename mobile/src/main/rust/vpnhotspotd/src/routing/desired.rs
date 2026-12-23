@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use cidr::Ipv4Inet;
+use cidr::{Ipv4Inet, Ipv6Inet};
 use rtnetlink::packet_route::IpProtocol;
 
 use crate::{firewall::IptablesTarget, netlink, report};
@@ -217,6 +217,35 @@ impl Runtime {
                         args,
                     )),
                 );
+            }
+
+            // Immediately flush any existing IPv4 addresses on the downstream interface so DHCPv4 server goes dormant
+            if let Ok(index) = netlink::link_index(&mut self.connection, &config.downstream).await {
+                if let Ok(addresses) = self.connection.dump_addresses(index).await {
+                    for msg in addresses {
+                        if msg.header.family != rtnetlink::packet_route::AddressFamily::Inet {
+                            continue;
+                        }
+                        for attr in &msg.attributes {
+                            let ip = match attr {
+                                rtnetlink::packet_route::address::AddressAttribute::Address(std::net::IpAddr::V4(addr))
+                                | rtnetlink::packet_route::address::AddressAttribute::Local(std::net::IpAddr::V4(addr)) => *addr,
+                                _ => continue,
+                            };
+                            if !ip.is_loopback() {
+                                push_unique(
+                                    &mut mutations,
+                                    RoutingMutation::Ip(IpCommand::Address(IpAddressCommand {
+                                        operation: IpOperation::Delete,
+                                        address: std::net::IpAddr::V4(ip),
+                                        prefix_len: msg.header.prefix_len,
+                                        interface: config.downstream.clone(),
+                                    })),
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         let is_system_ipv6 = !config.ipv6_block
@@ -495,22 +524,16 @@ impl Runtime {
                 )),
             );
 
-            push_unique(
-                &mut mutations,
-                RoutingMutation::EnsureIptablesChain {
-                    target: IptablesTarget::Ipv6,
-                    table: "filter",
-                    chain: "vpnhotspot_forward",
-                },
-            );
-            push_unique(
-                &mut mutations,
-                RoutingMutation::EnsureIptablesChain {
-                    target: IptablesTarget::Ipv6,
-                    table: "filter",
-                    chain: "vpnhotspot_stats",
-                },
-            );
+            for chain in ["vpnhotspot_forward", "vpnhotspot_acl", "vpnhotspot_stats"] {
+                push_unique(
+                    &mut mutations,
+                    RoutingMutation::EnsureIptablesChain {
+                        target: IptablesTarget::Ipv6,
+                        table: "filter",
+                        chain,
+                    },
+                );
+            }
             push_unique(
                 &mut mutations,
                 RoutingMutation::Iptables(IptablesRule::new(
@@ -522,7 +545,7 @@ impl Runtime {
             );
             push_unique(
                 &mut mutations,
-                RoutingMutation::Iptables(IptablesRule::new(
+                RoutingMutation::Iptables(IptablesRule::new_append(
                     IptablesTarget::Ipv6,
                     "filter",
                     "vpnhotspot_forward",
@@ -538,7 +561,7 @@ impl Runtime {
             );
             push_unique(
                 &mut mutations,
-                RoutingMutation::Iptables(IptablesRule::new(
+                RoutingMutation::Iptables(IptablesRule::new_append(
                     IptablesTarget::Ipv6,
                     "filter",
                     "vpnhotspot_forward",
@@ -549,6 +572,54 @@ impl Runtime {
                         config.downstream.clone(),
                         "-j".into(),
                         "vpnhotspot_stats".into(),
+                    ],
+                )),
+            );
+            push_unique(
+                &mut mutations,
+                RoutingMutation::Iptables(IptablesRule::new_append(
+                    IptablesTarget::Ipv6,
+                    "filter",
+                    "vpnhotspot_forward",
+                    vec![
+                        "-d".into(),
+                        routed_prefix.network().to_string(),
+                        "-o".into(),
+                        config.downstream.clone(),
+                        "-j".into(),
+                        "ACCEPT".into(),
+                    ],
+                )),
+            );
+            push_unique(
+                &mut mutations,
+                RoutingMutation::Iptables(IptablesRule::new_append(
+                    IptablesTarget::Ipv6,
+                    "filter",
+                    "vpnhotspot_forward",
+                    vec![
+                        "-s".into(),
+                        routed_prefix.network().to_string(),
+                        "-i".into(),
+                        config.downstream.clone(),
+                        "-j".into(),
+                        "vpnhotspot_acl".into(),
+                    ],
+                )),
+            );
+            push_unique(
+                &mut mutations,
+                RoutingMutation::Iptables(IptablesRule::new_append(
+                    IptablesTarget::Ipv6,
+                    "filter",
+                    "vpnhotspot_forward",
+                    vec![
+                        "-s".into(),
+                        routed_prefix.network().to_string(),
+                        "-i".into(),
+                        config.downstream.clone(),
+                        "-j".into(),
+                        "DROP".into(),
                     ],
                 )),
             );
@@ -583,12 +654,24 @@ impl Runtime {
                     }
                 }
             }
-            if ipv6_nat.is_some() && !client_macs_v6.contains(&client.mac) {
+            if !client_macs_v6.contains(&client.mac) {
                 client_macs_v6.push(client.mac);
-                push_unique(
-                    &mut mutations,
-                    RoutingMutation::Iptables(Self::client_mac_v6_rule(client.mac)),
-                );
+                if ipv6_nat.is_some() {
+                    push_unique(
+                        &mut mutations,
+                        RoutingMutation::Iptables(Self::client_mac_v6_rule(client.mac)),
+                    );
+                }
+                if let Some(routed_prefix) = &config.routed_ipv6_prefix {
+                    push_unique(
+                        &mut mutations,
+                        RoutingMutation::Iptables(Self::client_routed_ipv6_forward_rule(
+                            config,
+                            client.mac,
+                            routed_prefix,
+                        )),
+                    );
+                }
             }
         }
         mutations
@@ -1076,6 +1159,30 @@ impl Runtime {
                 ),
             ]
         }
+
+    fn client_routed_ipv6_forward_rule(
+        config: &SessionConfig,
+        mac: [u8; 6],
+        routed_prefix: &Ipv6Inet,
+    ) -> IptablesRule {
+        IptablesRule::new(
+            IptablesTarget::Ipv6,
+            "filter",
+            "vpnhotspot_acl",
+            vec![
+                "-i".into(),
+                config.downstream.clone(),
+                "-m".into(),
+                "mac".into(),
+                "--mac-source".into(),
+                mac_string(&mac),
+                "-s".into(),
+                routed_prefix.network().to_string(),
+                "-j".into(),
+                "ACCEPT".into(),
+            ],
+        )
+    }
 
     fn client_mac_v6_rule(mac: [u8; 6]) -> IptablesRule {
         IptablesRule::new(

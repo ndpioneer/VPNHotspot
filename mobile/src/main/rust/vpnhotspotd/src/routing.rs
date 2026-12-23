@@ -3,7 +3,7 @@ use std::io;
 use crate::{firewall::IptablesTarget, netlink, platform, report};
 use vpnhotspotd::shared::downstream::DownstreamIpv4;
 use vpnhotspotd::shared::ipv4_forward_counter::changed_ipv4_forward_counter_addresses;
-use vpnhotspotd::shared::model::{SessionConfig, SessionPorts};
+use vpnhotspotd::shared::model::{SessionConfig, SessionPorts, DAEMON_REPLY_MARK, DAEMON_REPLY_MARK_MASK};
 use vpnhotspotd::shared::proto::daemon::CleanRoutingCommand;
 use vpnhotspotd::shared::protocol::error_errno;
 
@@ -351,7 +351,7 @@ fn system_ra_drop_rule(downstream: &str) -> IptablesRule {
             "mark".into(),
             "!".into(),
             "--mark".into(),
-            "0x00030063/0x0003ffff".into(),
+            format!("0x{DAEMON_REPLY_MARK:08x}/0x{DAEMON_REPLY_MARK_MASK:08x}").into(),
             "-j".into(),
             "DROP".into(),
         ],

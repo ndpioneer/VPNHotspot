@@ -12,6 +12,7 @@ pub(super) struct IptablesRule {
     pub(super) table: &'static str,
     pub(super) chain: &'static str,
     args: Vec<String>,
+    append: bool,
 }
 
 impl IptablesRule {
@@ -26,11 +27,28 @@ impl IptablesRule {
             table,
             chain,
             args,
+            append: false,
+        }
+    }
+
+    pub(super) fn new_append(
+        target: IptablesTarget,
+        table: &'static str,
+        chain: &'static str,
+        args: Vec<String>,
+    ) -> Self {
+        Self {
+            target,
+            table,
+            chain,
+            args,
+            append: true,
         }
     }
 
     fn insert_line(&self) -> io::Result<String> {
-        firewall::restore_line("-I", self.chain, &self.args)
+        let op = if self.append { "-A" } else { "-I" };
+        firewall::restore_line(op, self.chain, &self.args)
     }
 
     pub(super) async fn delete_repeated(&self) {

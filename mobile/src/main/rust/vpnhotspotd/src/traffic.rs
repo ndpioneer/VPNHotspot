@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::Ipv6Addr;
 
@@ -63,17 +63,20 @@ pub(crate) async fn read_counters(
     // 2. IPv6 Counters
     if has_ipv6 {
         let mut client_macs_v6: HashMap<(String, Ipv6Addr), [u8; 6]> = HashMap::new();
+        let mut known_downstream_macs: HashMap<String, HashSet<[u8; 6]>> = HashMap::new();
         for config in configs {
             if config.routed_ipv6_prefix.is_none() {
                 continue;
             }
+            let mac_set = known_downstream_macs.entry(config.downstream.clone()).or_default();
             for client in &config.clients {
+                mac_set.insert(client.mac);
                 for address in &client.ipv6 {
                     client_macs_v6.insert((config.downstream.clone(), *address), client.mac);
                 }
             }
         }
-        if !client_macs_v6.is_empty() {
+        if !known_downstream_macs.is_empty() {
             struct V6Counter {
                 mac: [u8; 6],
                 sent_packets: u64,
@@ -90,19 +93,19 @@ pub(crate) async fn read_counters(
                         return;
                     }
                     let mut cols = line.split_whitespace();
-                    let (Some(pkts_s), Some(bytes_s), Some(target)) =
-                        (cols.next(), cols.next(), cols.next())
-                    else {
-                        return;
-                    };
+                    let Some(pkts_s) = cols.next() else { return; };
+                    let Some(bytes_s) = cols.next() else { return; };
+                    let Some(target) = cols.next() else { return; };
                     if target != "ACCEPT" {
                         return;
                     }
-                    let (Some(_), Some(_), Some(input), Some(output), Some(source), Some(dest)) =
-                        (cols.next(), cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
-                    else {
-                        return;
-                    };
+                    let Some(_) = cols.next() else { return; }; // prot
+                    let Some(_) = cols.next() else { return; }; // opt
+                    let Some(input) = cols.next() else { return; };
+                    let Some(output) = cols.next() else { return; };
+                    let Some(source) = cols.next() else { return; };
+                    let Some(dest) = cols.next() else { return; };
+
                     let Ok(packets) = pkts_s.parse::<u64>() else { return; };
                     let Ok(bytes) = bytes_s.parse::<u64>() else { return; };
 
@@ -118,10 +121,35 @@ pub(crate) async fn read_counters(
                     let Ok(addr) = clean_addr.parse::<Ipv6Addr>() else { return; };
                     let downstream = (if is_received { output } else { input }).to_string();
 
+                    // Search trailing tokens for an optional "MAC <hwaddr>" match
+                    let mut rule_mac = None;
+                    while let Some(tok) = cols.next() {
+                        if tok == "MAC" {
+                            if let Some(mac_str) = cols.next() {
+                                rule_mac = parse_mac(mac_str);
+                            }
+                            break;
+                        }
+                    }
+
                     let key = (downstream, addr);
-                    let Some(mac) = client_macs_v6.get(&key) else { return; };
+                    let mac = match client_macs_v6.get(&key).copied() {
+                        Some(m) => m,
+                        None => {
+                            if let Some(m) = rule_mac {
+                                if known_downstream_macs.get(&key.0).is_some_and(|set| set.contains(&m)) {
+                                    client_macs_v6.insert(key.clone(), m);
+                                    m
+                                } else {
+                                    return;
+                                }
+                            } else {
+                                return;
+                            }
+                        }
+                    };
                     let counter = counters.entry(key).or_insert_with(|| V6Counter {
-                        mac: *mac,
+                        mac,
                         sent_packets: 0,
                         sent_bytes: 0,
                         received_packets: 0,
@@ -172,6 +200,19 @@ fn is_counter_line(line: &str) -> bool {
         && columns
             .next()
             .is_some_and(|value| value.parse::<u64>().is_ok())
+}
+
+fn parse_mac(s: &str) -> Option<[u8; 6]> {
+    let mut bytes = [0u8; 6];
+    let mut parts = s.split(':');
+    for b in &mut bytes {
+        *b = u8::from_str_radix(parts.next()?, 16).ok()?;
+    }
+    if parts.next().is_none() {
+        Some(bytes)
+    } else {
+        None
+    }
 }
 
 fn client_macs(configs: &[SessionConfig]) -> HashMap<Ipv4ForwardKey, [u8; 6]> {
